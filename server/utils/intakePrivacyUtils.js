@@ -141,7 +141,11 @@ function buildSafeIdentityMetadata(value) {
 
   return {
     identificationType: identity.identificationType,
-    issuingState: identity.issuingState
+    issuingState: identity.issuingState,
+    hasStoredIdentificationNumber:
+      Boolean(identity.encryptedIdentificationNumber),
+    hasStoredSsn:
+      Boolean(identity.encryptedSsn)
   };
 }
 

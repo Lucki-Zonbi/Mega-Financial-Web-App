@@ -1187,6 +1187,164 @@ function renderAdminFullTaxIntakes(intakes) {
       ["Filing Status", client.filingStatus]
     ]);
 
+    const mailingAddress =
+      intake.mailingAddress || {};
+
+    addGroup(card, "Mailing Address", [
+      ["Street Address", mailingAddress.addressLine1],
+      ["Secondary Address", mailingAddress.addressLine2],
+      ["City", mailingAddress.city],
+      ["State", mailingAddress.state],
+      ["ZIP Code", mailingAddress.zipCode]
+    ]);
+
+
+    const identity = intake.identityInformation;
+
+    const identificationType =
+      identity?.identificationType === "drivers_license"
+        ? "Driver's License"
+        : identity?.identificationType === "state_id"
+          ? "State ID"
+          : "Not provided";
+
+    addGroup(card, "Identification Information", [
+      ["Identification Type", identificationType],
+      ["Issuing State", identity?.issuingState]
+    ]);
+
+    if (identity && adminAuditState.accessEnabled) {
+      const clientId =
+        adminDirectoryState.selectedClientId;
+
+      const identityGroup =
+        document.createElement("div");
+
+      const identificationLine =
+        document.createElement("p");
+
+      const ssnLine =
+        document.createElement("p");
+
+      const toggleButton =
+        document.createElement("button");
+
+      const identityMessage =
+        document.createElement("p");
+
+      let identifiersVisible = false;
+
+      function hideIdentifiers() {
+        identificationLine.textContent =
+          "Identification Number: " +
+          identity.maskedIdentificationNumber;
+
+        ssnLine.textContent =
+          "Social Security Number: " +
+          identity.maskedSsn;
+
+        identifiersVisible = false;
+
+        toggleButton.textContent =
+          "Show Complete Identifiers";
+      }
+
+      toggleButton.type = "button";
+      toggleButton.className = "admin-action-button";
+
+      hideIdentifiers();
+
+      toggleButton.addEventListener(
+        "click",
+        async function () {
+          if (identifiersVisible) {
+            hideIdentifiers();
+            return;
+          }
+
+          if (
+            !adminAuditState.accessEnabled ||
+            adminDirectoryState.selectedClientId !== clientId ||
+            !card.isConnected
+          ) {
+            return;
+          }
+
+          toggleButton.disabled = true;
+          toggleButton.textContent = "Loading...";
+          identityMessage.textContent = "";
+
+          try {
+            const result = await fetchProtectedAdminJson(
+              `/api/admin/clients/${encodeURIComponent(clientId)}` +
+              `/tax-intakes/${encodeURIComponent(intake.id)}/identity`
+            );
+
+            if (
+              !card.isConnected ||
+              !adminAuditState.accessEnabled ||
+              adminDirectoryState.selectedClientId !== clientId
+            ) {
+              hideIdentifiers();
+              return;
+            }
+
+            if (
+              !result.success ||
+              !result.identityInformation
+            ) {
+              throw new Error(
+                "Identity retrieval unsuccessful."
+              );
+            }
+
+            const fullIdentity =
+              result.identityInformation;
+
+            const ssn = String(fullIdentity.ssn);
+
+            if (!/^[0-9]{9}$/.test(ssn)) {
+              throw new Error("Invalid identity response.");
+            }
+
+            identificationLine.textContent =
+              "Identification Number: " +
+              fullIdentity.identificationNumber;
+
+            ssnLine.textContent =
+              "Social Security Number: " +
+              `${ssn.slice(0, 3)}-${ssn.slice(3, 5)}-${ssn.slice(5)}`;
+
+            identifiersVisible = true;
+
+            toggleButton.textContent =
+              "Hide Complete Identifiers";
+
+          } catch {
+            hideIdentifiers();
+
+            identityMessage.textContent =
+              "Complete identifiers could not be retrieved.";
+          } finally {
+            toggleButton.disabled = false;
+          }
+        }
+      );
+
+      identityGroup.appendChild(identificationLine);
+      identityGroup.appendChild(ssnLine);
+      identityGroup.appendChild(toggleButton);
+      identityGroup.appendChild(identityMessage);
+
+      card.appendChild(identityGroup);
+    } else {
+      addGroup(card, "Sensitive Identifiers", [
+        ["Identification Number", "Not provided"],
+        ["Social Security Number", "Not provided"]
+      ]);
+    }
+
+
     addGroup(card, "Employment Information", [
       ["Employment Types", intake.employmentTypes]
     ]);

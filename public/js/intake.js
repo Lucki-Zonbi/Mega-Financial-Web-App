@@ -1,6 +1,7 @@
 const taxIntakeForm = document.getElementById("taxIntakeForm");
 const intakeMessage = document.getElementById("intakeMessage");
 const intakeSubmitButton = document.getElementById("intakeSubmitButton");
+let savedIdentityInformation = null;
 
 // Sprint 2S.2C - Segmented SSN input navigation
 function initializeSsnInputs() {
@@ -238,6 +239,69 @@ function restoreCheckedValues(fieldName, savedValues) {
     });
 }
 
+function updateIdentifierRequirements() {
+  const identificationNumber =
+    document.getElementById("identificationNumber");
+
+  const identificationType =
+    document.getElementById("identificationType");
+
+  const issuingState =
+    document.getElementById("identificationIssuingState");
+
+  const ssnInputs = Array.from(
+    document.querySelectorAll(
+      "#ssnInputGroup .intake-ssn-digit"
+    )
+  );
+
+  const identificationDetailsChanged =
+    savedIdentityInformation?.hasStoredIdentificationNumber === true &&
+    (
+      identificationType.value !==
+        savedIdentityInformation.identificationType ||
+      issuingState.value !==
+        savedIdentityInformation.issuingState
+    );
+
+  const identificationRequired =
+    !savedIdentityInformation?.hasStoredIdentificationNumber ||
+    identificationDetailsChanged;
+
+  identificationNumber.required =
+    identificationRequired;
+
+  identificationNumber.placeholder =
+    identificationRequired
+      ? "Enter identification number"
+      : "On file — leave blank to keep";
+
+  const ssnRequired =
+    !savedIdentityInformation?.hasStoredSsn ||
+    ssnInputs.some((input) => input.value !== "");
+
+  ssnInputs.forEach((input) => {
+    input.required = ssnRequired;
+  });
+
+  let notice =
+    document.getElementById("savedSsnNotice");
+
+  if (!notice) {
+    notice = document.createElement("p");
+    notice.id = "savedSsnNotice";
+
+    document
+      .getElementById("ssnInputGroup")
+      .insertAdjacentElement("afterend", notice);
+  }
+
+  notice.textContent =
+    savedIdentityInformation?.hasStoredSsn
+      ? "SSN securely on file. Leave all nine boxes blank to keep your existing SSN."
+      : "Enter all nine digits of your Social Security number.";
+}
+
 function populateSavedIntake(intake) {
   if (!intake) return;
 
@@ -250,6 +314,61 @@ function populateSavedIntake(intake) {
   setInputValue("phone", clientInformation.phone);
   setInputValue("filingStatus", clientInformation.filingStatus);
   setInputValue("taxNotes", intake.additionalNotes);
+
+  const mailingAddress =
+  intake.mailingAddress || {};
+
+    savedIdentityInformation =
+      intake.identityInformation || null;
+
+    setInputValue(
+      "mailingAddressLine1",
+      mailingAddress.addressLine1
+    );
+
+    setInputValue(
+      "mailingAddressLine2",
+      mailingAddress.addressLine2
+    );
+
+    setInputValue(
+      "mailingCity",
+      mailingAddress.city
+    );
+
+    setInputValue(
+      "mailingState",
+      mailingAddress.state
+    );
+
+    setInputValue(
+      "mailingZipCode",
+      mailingAddress.zipCode
+    );
+
+    setInputValue(
+      "identificationType",
+      savedIdentityInformation?.identificationType
+    );
+
+    setInputValue(
+      "identificationIssuingState",
+      savedIdentityInformation?.issuingState
+    );
+
+    // Never restore sensitive identifiers into the browser.
+    setInputValue("identificationNumber", "");
+
+    document
+      .querySelectorAll(
+        "#ssnInputGroup .intake-ssn-digit"
+      )
+      .forEach((input) => {
+        input.value = "";
+        input.type = "password";
+      });
+
+    updateIdentifierRequirements();
 
   restoreCheckedValues("employmentTypes", intake.employmentTypes);
   restoreCheckedValues("incomeSources", intake.incomeSources);
@@ -327,6 +446,41 @@ async function loadSavedIntake() {
 function buildIntakePayload() {
   const formData = new FormData(taxIntakeForm);
 
+  const identificationNumber = String(
+  formData.get("identificationNumber") || ""
+    ).trim();
+
+    const ssn = Array.from(
+      document.querySelectorAll(
+        "#ssnInputGroup .intake-ssn-digit"
+      )
+    )
+      .map((input) => input.value)
+      .join("");
+
+    const identityInformation = {
+      identificationType:
+        formData.get("identificationType"),
+
+      issuingState:
+        formData.get("identificationIssuingState"),
+
+      replaceIdentificationNumber:
+        identificationNumber.length > 0,
+
+      replaceSsn:
+        ssn.length > 0
+    };
+
+    if (identityInformation.replaceIdentificationNumber) {
+      identityInformation.identificationNumber =
+        identificationNumber;
+    }
+
+    if (identityInformation.replaceSsn) {
+      identityInformation.ssn = ssn;
+    }
+
   return {
     taxYear: Number(formData.get("taxYear")),
 
@@ -337,6 +491,25 @@ function buildIntakePayload() {
       phone: formData.get("phone"),
       filingStatus: formData.get("filingStatus")
     },
+
+    mailingAddress: {
+      addressLine1:
+        formData.get("mailingAddressLine1"),
+
+      addressLine2:
+        formData.get("mailingAddressLine2"),
+
+      city:
+        formData.get("mailingCity"),
+
+      state:
+        formData.get("mailingState"),
+
+      zipCode:
+        formData.get("mailingZipCode")
+    },
+
+    identityInformation,
 
     employmentTypes: getCheckedValues(formData, "employmentTypes"),
     incomeSources: getCheckedValues(formData, "incomeSources"),
@@ -398,6 +571,7 @@ async function submitTaxIntake(event) {
       return;
     }
 
+    populateSavedIntake(data.intake);
     showIntakeMessage(
       data.message || "Tax intake saved successfully.",
       "success"
@@ -441,6 +615,38 @@ if (
   );
 } else if (taxIntakeForm) {
   initializeSsnInputs();
+  document
+  .getElementById("identificationType")
+  .addEventListener(
+    "change",
+    updateIdentifierRequirements
+  );
+
+  document
+    .getElementById("identificationIssuingState")
+    .addEventListener(
+      "change",
+      updateIdentifierRequirements
+    );
+
+  document
+    .querySelectorAll(
+      "#ssnInputGroup .intake-ssn-digit"
+    )
+    .forEach((input) => {
+      input.addEventListener(
+        "input",
+        updateIdentifierRequirements
+      );
+
+      input.addEventListener(
+        "paste",
+        updateIdentifierRequirements
+      );
+    });
+
+  updateIdentifierRequirements();
+
   taxIntakeForm.addEventListener(
     "submit",
     submitTaxIntake

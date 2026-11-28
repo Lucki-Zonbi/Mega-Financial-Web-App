@@ -10,6 +10,13 @@ const {
 
 const User = require("../models/User");
 const TaxIntake = require("../models/TaxIntake");
+const {
+  buildMaskedIdentityInformation
+} = require("../utils/intakePrivacyUtils");
+
+const {
+  decryptIntakeValue
+} = require("../utils/intakeEncryptionUtils");
 const DocumentMetadata = require("../models/DocumentMetadata");
 const Appointment = require("../models/Appointment");
 const AuditLog = require("../models/AuditLog");
@@ -487,20 +494,25 @@ router.get(
       }
 
       const intakeRecords = await TaxIntake.find({
-        user: client._id
+      user: client._id
+    })
+      .select(
+        "_id user taxYear clientInformation " +
+        "mailingAddress " +
+        "identityInformation.identificationType " +
+        "identityInformation.issuingState " +
+        "identityInformation.encryptedIdentificationNumber " +
+        "identityInformation.encryptedSsn " +
+        "employmentTypes incomeSources " +
+        "familyInformation businessInformation " +
+        "servicesNeeded additionalNotes " +
+        "status submittedAt createdAt updatedAt"
+      )
+      .sort({
+        taxYear: -1,
+        updatedAt: -1
       })
-        .select(
-          "_id taxYear clientInformation " +
-          "employmentTypes incomeSources " +
-          "familyInformation businessInformation " +
-          "servicesNeeded additionalNotes " +
-          "status submittedAt createdAt updatedAt"
-        )
-        .sort({
-          taxYear: -1,
-          updatedAt: -1
-        })
-        .lean();
+      .lean();
 
       const safeIntakes = intakeRecords.map(
         (intake) => ({
@@ -508,6 +520,11 @@ router.get(
           taxYear: intake.taxYear,
           clientInformation:
             intake.clientInformation,
+            mailingAddress:
+          intake.mailingAddress || null,
+
+          identityInformation:
+            buildMaskedIdentityInformation(intake),
           employmentTypes:
             intake.employmentTypes || [],
           incomeSources:
@@ -543,6 +560,127 @@ router.get(
         success: false,
         message:
           "The client Tax Intake records could not be retrieved."
+      });
+    }
+  }
+);
+
+/**
+ * Sprint 2S — Executive Administrator-only
+ * sensitive intake identifier viewing.
+ */
+router.get(
+  "/clients/:clientId/tax-intakes/:intakeId/identity",
+  protect,
+  requireExecutiveAdmin,
+  async (req, res) => {
+    res.setHeader(
+      "Cache-Control",
+      "private, no-store, max-age=0"
+    );
+
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.setHeader(
+      "X-Content-Type-Options",
+      "nosniff"
+    );
+
+    try {
+      const { clientId, intakeId } = req.params;
+
+      if (
+        !mongoose.isValidObjectId(clientId) ||
+        !mongoose.isValidObjectId(intakeId)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid client or intake identifier."
+        });
+      }
+
+      const client = await User.findOne({
+        _id: clientId,
+        role: "client"
+      })
+        .select("_id")
+        .lean();
+
+      if (!client) {
+        return res.status(404).json({
+          success: false,
+          message: "Client record not found."
+        });
+      }
+
+      const intake = await TaxIntake.findOne({
+        _id: intakeId,
+        user: client._id
+      })
+        .select(
+          "_id user taxYear " +
+          "identityInformation.encryptedIdentificationNumber " +
+          "identityInformation.encryptedSsn"
+        )
+        .lean();
+
+      if (!intake || !intake.identityInformation) {
+        return res.status(404).json({
+          success: false,
+          message: "Identity information is not available."
+        });
+      }
+
+      const context = {
+        clientId: String(intake.user),
+        taxYear: intake.taxYear
+      };
+
+      const identificationNumber =
+        decryptIntakeValue(
+          intake.identityInformation
+            .encryptedIdentificationNumber,
+          {
+            ...context,
+            field: "identificationNumber"
+          }
+        );
+
+      const ssn = decryptIntakeValue(
+        intake.identityInformation.encryptedSsn,
+        {
+          ...context,
+          field: "ssn"
+        }
+      );
+
+      await recordAdminAuditEvent({
+        administratorId: req.user.id,
+        administratorRole: req.user.role,
+        clientId: client._id,
+        action: "tax_intake_identity_viewed",
+        resourceType: "tax_intake",
+        resourceId: intake._id,
+        previousStatus: "masked",
+        newStatus: "disclosed"
+      });
+
+      return res.status(200).json({
+        success: true,
+        identityInformation: {
+          identificationNumber,
+          ssn
+        }
+      });
+    } catch {
+      console.error(
+        "Authorized intake identity retrieval failed."
+      );
+
+      return res.status(500).json({
+        success: false,
+        message:
+          "Identity information could not be retrieved."
       });
     }
   }
@@ -593,12 +731,18 @@ router.get(
       }
 
       // Verify the intake belongs to the selected client.
+      // Verify the intake belongs to the selected client.
       const intake = await TaxIntake.findOne({
         _id: intakeId,
         user: client._id
       })
         .select(
           "_id user taxYear clientInformation " +
+          "mailingAddress " +
+          "identityInformation.identificationType " +
+          "identityInformation.issuingState " +
+          "identityInformation.encryptedIdentificationNumber " +
+          "identityInformation.encryptedSsn " +
           "employmentTypes incomeSources " +
           "familyInformation businessInformation " +
           "servicesNeeded additionalNotes " +
@@ -612,6 +756,18 @@ router.get(
           message: "The requested Tax Intake was not found."
         });
       }
+
+      const mailingAddress = intake.mailingAddress || {};
+
+      const maskedIdentity =
+        buildMaskedIdentityInformation(intake);
+
+      const identificationType =
+        maskedIdentity?.identificationType === "drivers_license"
+          ? "Driver's License"
+          : maskedIdentity?.identificationType === "state_id"
+            ? "State ID"
+            : "Not provided";
 
       const pdf = new PDFDocument({
         size: "LETTER",
@@ -715,6 +871,7 @@ router.get(
       addField("Submitted", formatDate(intake.submittedAt));
       addField("Last Updated", formatDate(intake.updatedAt));
 
+
       addHeading("Client Information");
       addField("First Name", info.firstName);
       addField("Last Name", info.lastName);
@@ -722,8 +879,30 @@ router.get(
       addField("Phone", info.phone);
       addField("Filing Status", info.filingStatus);
 
+      addHeading("Mailing Address");
+      addField("Street Address", mailingAddress.addressLine1);
+      addField("Secondary Address", mailingAddress.addressLine2);
+      addField("City", mailingAddress.city);
+      addField("State", mailingAddress.state);
+      addField("ZIP Code", mailingAddress.zipCode);
+
+      addHeading("Identification Information");
+      addField("Identification Type", identificationType);
+      addField("Issuing State", maskedIdentity?.issuingState);
+
+      addField(
+        "Identification Number",
+        maskedIdentity?.maskedIdentificationNumber
+      );
+
+      addField(
+        "Social Security Number",
+        maskedIdentity?.maskedSsn
+      );
+
       addHeading("Employment Information");
       addField("Employment Types", intake.employmentTypes);
+
 
       addHeading("Income Information");
       addField("Income Sources", intake.incomeSources);

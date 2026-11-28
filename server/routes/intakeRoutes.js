@@ -200,10 +200,15 @@ router.get("/me", protect, requireClient, async (req, res) => {  try {
       query.taxYear = taxYear;
     }
 
-    const intake = await TaxIntake.findOne(query).sort({
-      taxYear: -1,
-      updatedAt: -1
-    });
+    const intake = await TaxIntake.findOne(query)
+      .select(
+        "+identityInformation.encryptedIdentificationNumber " +
+        "+identityInformation.encryptedSsn"
+      )
+      .sort({
+        taxYear: -1,
+        updatedAt: -1
+      });
 
     if (!intake) {
       return res.status(404).json({
@@ -343,9 +348,11 @@ router.post("/", protect, requireClient, async (req, res) => {
       taxYear: parsedTaxYear
     })
       .select(
-        "_id updatedAt identityInformation " +
-        "+identityInformation.encryptedIdentificationNumber " +
-        "+identityInformation.encryptedSsn"
+        "_id updatedAt " +
+        "identityInformation.identificationType " +
+        "identityInformation.issuingState " +
+        "identityInformation.encryptedIdentificationNumber " +
+        "identityInformation.encryptedSsn"
       )
       .lean();
 
@@ -440,10 +447,13 @@ router.post("/", protect, requireClient, async (req, res) => {
           $set: intakeData
         },
         {
-          new: true,
+          returnDocument: "after",
           upsert: false,
           runValidators: true
         }
+      ).select(
+        "+identityInformation.encryptedIdentificationNumber " +
+        "+identityInformation.encryptedSsn"
       );
 
       if (!intake) {
