@@ -71,6 +71,11 @@ function showPolicyMessage(
 }
 
 function applyPolicyStatus(data) {
+  if (data.developmentPolicyExempt === true) {
+    window.location.replace("./dashboard.html");
+    return;
+  }
+
   const policies =
     Array.isArray(data.policies)
       ? data.policies

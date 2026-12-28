@@ -197,6 +197,73 @@ function handleDashboardAuthorizationFailure(
   }
 }
 
+async function loadDashboardClientId() {
+  const target = document.getElementById("dashboardClientId");
+  if (!target) return;
+
+  if (isDashboardAdminPreview) {
+    target.textContent = "Not applicable";
+    return;
+  }
+
+  const token = getDashboardToken();
+
+  if (!token) {
+    target.textContent = "Sign in to view";
+    return;
+  }
+
+  target.textContent = "Checking...";
+
+  try {
+    const response = await fetch("/api/client/me", {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`
+      },
+      cache: "no-store"
+    });
+
+    if (getDashboardToken() !== token) return;
+
+    if (response.status === 401 || response.status === 403) {
+      target.textContent = "Unavailable";
+      handleDashboardAuthorizationFailure(response.status);
+      return;
+    }
+
+    if (!response.ok) {
+      throw new Error("Client profile request failed.");
+    }
+
+    const data = await response.json();
+
+    if (getDashboardToken() !== token) return;
+
+    if (data?.success !== true || data.user?.role !== "client") {
+      throw new Error("Invalid client profile response.");
+    }
+
+    const clientId = data.user.clientId;
+
+    if (clientId === null) {
+      target.textContent = "Not yet assigned";
+    } else if (
+      typeof clientId === "string" &&
+      /^MF-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(clientId)
+    ) {
+      target.textContent = clientId;
+    } else {
+      target.textContent = "Unavailable";
+    }
+
+  } catch (error) {
+    if (getDashboardToken() === token) {
+      target.textContent = "Unable to load";
+    }
+  }
+}
+
 function updateDashboardIntakeDisplay({
   message,
   note,
@@ -1040,6 +1107,7 @@ const isDashboardAdminPreview =
     ?.isAdminPreviewMode?.() === true;
 
 setupDashboardMessaging();
+loadDashboardClientId();
 
 if (isDashboardAdminPreview) {
   if (dashboardMessageText) {

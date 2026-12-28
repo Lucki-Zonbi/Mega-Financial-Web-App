@@ -70,6 +70,10 @@
       const data =
         await response.json();
 
+      if (data.developmentPolicyExempt === true) {
+        return;
+      }
+
       if (
         !data
           .allCurrentPoliciesAcknowledged

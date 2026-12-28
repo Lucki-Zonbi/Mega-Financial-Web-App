@@ -7,8 +7,51 @@ const adminDirectoryState = {
   limit: 10,
   search: "",
   pagination: null,
-  selectedClientId: null
+  directory: "active",
+  selectedClientId: null,
+  selectionVersion: 0,
+  requestVersion: 0
 };
+
+const adminAccountManagementState = {
+  accessEnabled: false,
+  pendingAction: null,
+  requestInProgress: false
+};
+
+const adminClientAccountActions = Object.freeze({
+  archive: {
+    buttonLabel: "Delete Client File",
+    heading: "Confirm Client File Removal",
+    confirmLabel: "Confirm Removal",
+    description:
+      "This client file will be archived and removed from the active directory. No stored records or documents will be permanently deleted. Login eligibility will remain unchanged."
+  },
+
+  restore: {
+    buttonLabel: "Restore Client File",
+    heading: "Confirm Client File Restoration",
+    confirmLabel: "Confirm Restoration",
+    description:
+      "This client file will be restored to the active directory. Login eligibility will remain unchanged."
+  },
+
+  block: {
+    buttonLabel: "Block Login",
+    heading: "Confirm Login Restriction",
+    confirmLabel: "Confirm Block",
+    description:
+      "This client will be prevented from logging in, and previously issued authentication sessions will be invalidated. All client records will be preserved."
+  },
+
+  unblock: {
+    buttonLabel: "Unblock Login",
+    heading: "Confirm Login Restoration",
+    confirmLabel: "Confirm Unblock",
+    description:
+      "This client will be permitted to log in again, subject to existing authentication requirements. Previously revoked sessions will remain invalid."
+  }
+});
 
 const adminAuditState = {
   page: 1,
@@ -26,6 +69,11 @@ function getStoredAdminToken() {
 }
 
 function clearAdminSession() {
+  configureAdminAccountManagementAccess(null);
+  resetAdminClientDirectory("active");
+
+  showAdminAccountManagementFeedback("");
+
   localStorage.removeItem("megaFinancialToken");
   localStorage.removeItem("megaFinancialUser");
 }
@@ -207,9 +255,7 @@ function showAdminAuditMessage(
   }
 }
 
-function updateAdminAuditPagination(
-  pagination
-) {
+function updateAdminAuditPagination(pagination) {
   const previousButton =
     getAdminElement(
       "adminAuditPreviousPage"
@@ -228,7 +274,7 @@ function updateAdminAuditPagination(
   adminAuditState.pagination =
     pagination || null;
 
-  if (!pagination) {
+    if (!pagination || pagination.totalPages === 0) {
     if (previousButton) {
       previousButton.disabled = true;
     }
@@ -270,8 +316,16 @@ function handleAdminAuthorizationFailure(status) {
     return;
   }
 
-  if (status === 403) {
+    if (status === 403) {
+    adminDirectoryState.requestVersion++;
+
+    configureAdminAccountManagementAccess(null);
+    resetAdminClientDirectory("active");
+
+    showAdminAccountManagementFeedback("");
+
     redirectAdminToClientDashboard();
+
     return;
   }
 
@@ -537,6 +591,473 @@ function createAdminDetailLine(label, value) {
   return detailLine;
 }
 
+function updateAdminDirectoryControls() {
+  const group = getAdminElement("adminClientDirectoryControls");
+  const activeButton = getAdminElement("adminActiveClientsButton");
+  const archivedButton = getAdminElement("adminArchivedClientsButton");
+
+  const enabled = adminAccountManagementState.accessEnabled;
+  const busy = adminAccountManagementState.requestInProgress;
+
+  if (group) group.hidden = !enabled;
+
+  for (const [button, directory] of [
+    [activeButton, "active"],
+    [archivedButton, "archived"]
+  ]) {
+    if (!button) continue;
+
+    button.disabled = !enabled || busy;
+
+    button.setAttribute(
+      "aria-pressed",
+      String(adminDirectoryState.directory === directory)
+    );
+  }
+}
+
+function configureAdminAccountManagementAccess(admin) {
+  adminAccountManagementState.accessEnabled =
+    admin?.role === "executive_admin";
+
+  if (!adminAccountManagementState.accessEnabled) {
+    dismissAdminAccountManagementConfirmation();
+
+    if (adminDirectoryState.directory === "archived") {
+      resetAdminClientDirectory("active");
+    }
+  }
+
+  updateAdminDirectoryControls();
+}
+
+function getAdminDirectorySearchPrompt() {
+  return adminDirectoryState.directory === "archived"
+    ? "Search for an archived client using their name or email address."
+    : "Search for an active client using their name or email address.";
+}
+
+function canManageAdminClientAccount(client) {
+  return (
+    adminAccountManagementState.accessEnabled &&
+    typeof client?.isArchived === "boolean" &&
+    typeof client?.isLoginBlocked === "boolean"
+  );
+}
+
+function getAdminClientManagementActions(client) {
+  if (
+    !canManageAdminClientAccount(client) ||
+    typeof client.id !== "string" ||
+    !/^[0-9a-fA-F]{24}$/.test(client.id) ||
+    typeof client.fullName !== "string" ||
+    !client.fullName.trim() ||
+    typeof client.email !== "string" ||
+    !client.email.trim()
+  ) {
+    return [];
+  }
+
+  return [
+    client.isArchived
+      ? "restore"
+      : "archive",
+
+    client.isLoginBlocked
+      ? "unblock"
+      : "block"
+  ];
+}
+
+function dismissAdminAccountManagementConfirmation(
+  restoreFocus = false
+) {
+  const pending =
+    adminAccountManagementState.pendingAction;
+
+  if (!pending) {
+    return;
+  }
+
+  adminAccountManagementState.pendingAction = null;
+
+  pending.banner.remove();
+
+  if (
+    restoreFocus &&
+    pending.trigger.isConnected
+  ) {
+    pending.trigger.focus();
+  }
+}
+
+function showAdminAccountManagementFeedback(
+  message = "",
+  state = ""
+) {
+  const target = getAdminElement(
+    "adminAccountManagementFeedback"
+  );
+
+  if (!target) {
+    return;
+  }
+
+  target.textContent = message;
+
+  target.className =
+    "admin-directory-message" +
+    (state ? ` ${state}` : "");
+
+  target.hidden = !message;
+}
+
+function setAdminAccountManagementBusy(isBusy) {
+  adminAccountManagementState.requestInProgress =
+    isBusy;
+      updateAdminDirectoryControls();
+
+  document
+    .querySelectorAll(
+      "#adminClientDirectory .admin-client-management-actions button"
+    )
+    .forEach((button) => {
+      button.disabled = isBusy;
+    });
+}
+
+async function confirmAdminAccountManagementAction(pending) {
+  if (
+    !pending ||
+    !adminAccountManagementState.accessEnabled ||
+    adminAccountManagementState.requestInProgress ||
+    adminAccountManagementState.pendingAction !== pending ||
+    !pending.banner.isConnected ||
+    typeof pending.clientId !== "string" ||
+    !/^[0-9a-fA-F]{24}$/.test(pending.clientId) ||
+    !Object.prototype.hasOwnProperty.call(
+      adminClientAccountActions,
+      pending.action
+    )
+  ) {
+    return;
+  }
+
+  setAdminAccountManagementBusy(true);
+
+  pending.confirmButton.disabled = true;
+  pending.cancelButton.disabled = true;
+
+  pending.confirmButton.textContent =
+    "Processing...";
+
+  showAdminAccountManagementFeedback(
+    `Processing account management request for ${pending.fullName}...`
+  );
+
+  let feedback = "";
+  let feedbackState = "error";
+
+  try {
+    const endpoint =
+      `/api/admin/clients/${encodeURIComponent(
+        pending.clientId
+      )}/${pending.action}`;
+
+    const data =
+      await sendProtectedAdminJson(
+        endpoint,
+        "PATCH",
+        {}
+      );
+
+    if (
+      data?.success !== true ||
+      typeof data.changed !== "boolean" ||
+      data.client?.id !== pending.clientId ||
+      typeof data.client.isArchived !== "boolean" ||
+      typeof data.client.isLoginBlocked !== "boolean" ||
+      (
+        pending.action === "archive" &&
+        !data.client.isArchived
+      ) ||
+      (
+        pending.action === "restore" &&
+        data.client.isArchived
+      ) ||
+      (
+        pending.action === "block" &&
+        !data.client.isLoginBlocked
+      ) ||
+      (
+        pending.action === "unblock" &&
+        data.client.isLoginBlocked
+      )
+    ) {
+      throw new Error(
+        "The server response could not confirm the requested account status."
+      );
+    }
+
+    const message =
+      typeof data.message === "string" &&
+      data.message.trim()
+        ? data.message
+        : data.changed
+          ? "Client account status updated."
+          : "The client account is already in the requested state.";
+
+    feedback =
+      `${pending.fullName}: ${message}`;
+
+    feedbackState = "success";
+
+  } catch (error) {
+    feedback =
+      `${pending.fullName}: ${
+        error.message ||
+        "The administrative request could not be confirmed."
+      } Review the current account status before retrying.`;
+
+  } finally {
+    if (
+      adminAccountManagementState.pendingAction ===
+      pending
+    ) {
+      dismissAdminAccountManagementConfirmation();
+    }
+
+    if (
+      adminDirectoryState.selectedClientId === pending.clientId
+    ) {
+      clearAdminSelectedClientWorkflow();
+    }
+
+    try {
+      if (
+        adminAccountManagementState.accessEnabled &&
+        adminDirectoryState.search
+      ) {
+        const refreshed =
+          await loadAdminClientDirectory(
+            adminDirectoryState.page
+          );
+
+        if (!refreshed) {
+          feedback +=
+            " If the current status is not visible, search for the client again.";
+        }
+      }
+    } catch (refreshError) {
+      feedback +=
+        " The client directory could not be refreshed. Please search again.";
+
+    } finally {
+      setAdminAccountManagementBusy(false);
+    }
+
+    if (
+      adminAccountManagementState.accessEnabled
+    ) {
+      showAdminAccountManagementFeedback(
+        feedback,
+        feedbackState
+      );
+    }
+  }
+}
+
+function openAdminAccountManagementConfirmation(
+  client,
+  action,
+  card,
+  trigger
+) {
+  if (
+    adminAccountManagementState.requestInProgress ||
+    !getAdminClientManagementActions(client)
+      .includes(action) ||
+    !card.isConnected
+  ) {
+    return;
+  }
+
+  dismissAdminAccountManagementConfirmation();
+
+  showAdminAccountManagementFeedback("");
+
+  const configuration =
+    adminClientAccountActions[action];
+
+  const banner =
+    document.createElement("section");
+
+  banner.className =
+    "admin-account-confirmation";
+
+  banner.setAttribute(
+    "aria-label",
+    configuration.heading
+  );
+
+  const heading =
+    document.createElement("h5");
+
+  heading.textContent =
+    configuration.heading;
+
+  const clientName =
+    createAdminDetailLine(
+      "Client name",
+      client.fullName
+    );
+
+  const clientEmail =
+    createAdminDetailLine(
+      "Email address",
+      client.email
+    );
+
+  const description =
+    document.createElement("p");
+
+  description.className =
+    "admin-account-confirmation-description";
+
+  description.textContent =
+    configuration.description;
+
+  const buttonGroup =
+    document.createElement("div");
+
+  buttonGroup.className =
+    "admin-account-confirmation-buttons";
+
+  const cancelButton =
+    document.createElement("button");
+
+  cancelButton.type = "button";
+
+  cancelButton.className =
+    "btn secondary-btn";
+
+  cancelButton.textContent = "Cancel";
+
+  const confirmButton =
+    document.createElement("button");
+
+  confirmButton.type = "button";
+
+  confirmButton.className =
+    "btn primary-btn";
+
+  confirmButton.textContent =
+    configuration.confirmLabel;
+
+  const pending = {
+    clientId: client.id,
+    fullName: client.fullName,
+    email: client.email,
+    action,
+
+    expectedArchived:
+      client.isArchived,
+
+    expectedLoginBlocked:
+      client.isLoginBlocked,
+
+    banner,
+    trigger,
+    cancelButton,
+    confirmButton
+  };
+
+  adminAccountManagementState.pendingAction =
+    pending;
+
+  cancelButton.addEventListener(
+    "click",
+    function () {
+      if (
+        adminAccountManagementState.pendingAction ===
+        pending
+      ) {
+        dismissAdminAccountManagementConfirmation(true);
+      }
+    }
+  );
+
+  confirmButton.addEventListener(
+    "click",
+    function () {
+      confirmAdminAccountManagementAction(pending);
+    }
+  );
+
+  buttonGroup.appendChild(cancelButton);
+  buttonGroup.appendChild(confirmButton);
+
+  banner.appendChild(heading);
+  banner.appendChild(clientName);
+  banner.appendChild(clientEmail);
+  banner.appendChild(description);
+  banner.appendChild(buttonGroup);
+
+  card.appendChild(banner);
+
+  cancelButton.focus();
+}
+
+function createAdminClientManagementButtons(
+  client,
+  card
+) {
+  const actions =
+    getAdminClientManagementActions(client);
+
+  if (actions.length === 0) {
+    return null;
+  }
+
+  const buttonGroup =
+    document.createElement("div");
+
+  buttonGroup.className =
+    "admin-client-management-actions";
+
+  actions.forEach((action) => {
+    const button =
+      document.createElement("button");
+
+    button.type = "button";
+
+    button.className =
+      "btn secondary-btn";
+
+    button.textContent =
+      adminClientAccountActions[action].buttonLabel;
+
+    button.disabled =
+      adminAccountManagementState.requestInProgress;
+
+    button.addEventListener(
+      "click",
+      function () {
+        openAdminAccountManagementConfirmation(
+          client,
+          action,
+          card,
+          button
+        );
+      }
+    );
+
+    buttonGroup.appendChild(button);
+  });
+
+  return buttonGroup;
+}
+
 function createAdminClientCard(client) {
   const card = document.createElement("article");
   const heading = document.createElement("h4");
@@ -571,6 +1092,29 @@ function createAdminClientCard(client) {
   statusGroup.appendChild(verificationStatus);
   statusGroup.appendChild(twoFactorStatus);
 
+  if (canManageAdminClientAccount(client)) {
+    const archiveStatus =
+      document.createElement("span");
+
+    archiveStatus.className = "admin-status-pill";
+
+    archiveStatus.textContent = client.isArchived
+      ? "File: Archived"
+      : "File: Active";
+
+    const loginStatus =
+      document.createElement("span");
+
+    loginStatus.className = "admin-status-pill";
+
+    loginStatus.textContent = client.isLoginBlocked
+      ? "Login: Blocked"
+      : "Login: Permitted";
+
+    statusGroup.appendChild(archiveStatus);
+    statusGroup.appendChild(loginStatus);
+  }
+
   createdDate.className = "admin-client-created";
   createdDate.textContent =
     `Account created: ${formatAdminDate(client.createdAt)}`;
@@ -589,11 +1133,23 @@ function createAdminClientCard(client) {
   card.appendChild(createdDate);
   card.appendChild(selectButton);
 
+  const managementButtons =
+    createAdminClientManagementButtons(
+      client,
+      card
+    );
+
+  if (managementButtons) {
+    card.appendChild(managementButtons);
+  }
+
   return card;
 }
 
 function renderAdminClientDirectory(clients) {
-  const directoryTarget = getAdminElement(
+    dismissAdminAccountManagementConfirmation();
+
+    const directoryTarget = getAdminElement(
     "adminClientDirectory"
   );
 
@@ -606,10 +1162,9 @@ function renderAdminClientDirectory(clients) {
   if (!Array.isArray(clients) || clients.length === 0) {
     showAdminDirectoryMessage(
       adminDirectoryState.search
-        ? "No clients matched the current search."
-        : "No client accounts are currently available."
+        ? `No ${adminDirectoryState.directory} clients matched the current search.`
+        : getAdminDirectorySearchPrompt()
     );
-
     return;
   }
 
@@ -620,7 +1175,7 @@ function renderAdminClientDirectory(clients) {
   });
 
   showAdminDirectoryMessage(
-    `${clients.length} client account${
+    `${clients.length} ${adminDirectoryState.directory} client account${
       clients.length === 1 ? "" : "s"
     } displayed.`,
     "success"
@@ -641,6 +1196,22 @@ function updateAdminPagination(pagination) {
   );
 
   adminDirectoryState.pagination = pagination || null;
+
+  if (!pagination || pagination.totalPages === 0) {
+    if (previousButton) {
+      previousButton.disabled = true;
+    }
+
+    if (nextButton) {
+      nextButton.disabled = true;
+    }
+
+    if (paginationStatus) {
+      paginationStatus.textContent = "Page 0 of 0";
+    }
+
+    return;
+  }
 
   if (!pagination) {
     if (previousButton) {
@@ -674,39 +1245,91 @@ function updateAdminPagination(pagination) {
 }
 
 async function loadAdminClientDirectory(page = 1) {
+  const requestVersion = ++adminDirectoryState.requestVersion;
+  const search = adminDirectoryState.search;
+  const directory = adminDirectoryState.directory;
+
+  if (
+    directory === "archived" &&
+    !adminAccountManagementState.accessEnabled
+  ) {
+    return false;
+  }
+
+  dismissAdminAccountManagementConfirmation();
+  clearAdminChildren(getAdminElement("adminClientDirectory"));
+
   adminDirectoryState.page = page;
-
-  showAdminDirectoryMessage(
-    "Loading the protected client directory..."
-  );
-
   updateAdminPagination(null);
 
+  if (!search) {
+    showAdminDirectoryMessage(getAdminDirectorySearchPrompt());
+    return true;
+  }
+
+  showAdminDirectoryMessage(
+    `Loading the protected ${directory} client directory...`
+  );
+
   const query = new URLSearchParams({
-    page: String(adminDirectoryState.page),
-    limit: String(adminDirectoryState.limit)
+    page: String(page),
+    limit: String(adminDirectoryState.limit),
+    search,
+    directory
   });
 
-  if (adminDirectoryState.search) {
-    query.set("search", adminDirectoryState.search);
-  }
+  const isCurrentRequest = () =>
+    requestVersion === adminDirectoryState.requestVersion &&
+    search === adminDirectoryState.search &&
+    directory === adminDirectoryState.directory;
 
   try {
     const data = await fetchProtectedAdminJson(
       `/api/admin/clients?${query.toString()}`
     );
 
-    adminDirectoryState.page =
-      data.pagination?.page || 1;
+    if (!isCurrentRequest()) return false;
+
+    if (
+      data?.success !== true ||
+      data.directory !== directory ||
+      !Array.isArray(data.clients) ||
+      (
+        adminAccountManagementState.accessEnabled &&
+        data.clients.some(client =>
+          client?.isArchived !== (directory === "archived")
+        )
+      )
+    ) {
+      throw new Error(
+        "The client directory returned an invalid response."
+      );
+    }
+
+    const totalPages = data.pagination?.totalPages;
+
+    if (
+      page > 1 &&
+      data.clients.length === 0 &&
+      Number.isSafeInteger(totalPages) &&
+      totalPages >= 0 &&
+      totalPages < page
+    ) {
+      return await loadAdminClientDirectory(
+        Math.max(1, totalPages)
+      );
+    }
+
+    adminDirectoryState.page = data.pagination?.page || 1;
 
     renderAdminClientDirectory(data.clients);
     updateAdminPagination(data.pagination);
-  } catch (error) {
-    const directoryTarget = getAdminElement(
-      "adminClientDirectory"
-    );
 
-    clearAdminChildren(directoryTarget);
+    return true;
+  } catch (error) {
+    if (!isCurrentRequest()) return false;
+
+    clearAdminChildren(getAdminElement("adminClientDirectory"));
     updateAdminPagination(null);
 
     showAdminDirectoryMessage(
@@ -714,8 +1337,11 @@ async function loadAdminClientDirectory(page = 1) {
         "The client directory could not be loaded.",
       "error"
     );
+
+    return false;
   }
 }
+
 
 function renderAdminAuditActivity(
   activity
@@ -1675,32 +2301,33 @@ async function updateAdminDocumentReviewStatus(
   documentId,
   reviewStatus
 ) {
+  const selectionVersion = adminDirectoryState.selectionVersion;
+
+  if (!isCurrentAdminClientSelection(clientId, selectionVersion)) return;
+
   try {
     await sendProtectedAdminJson(
-      `/api/admin/clients/${
-        encodeURIComponent(clientId)
-      }/documents/${
-        encodeURIComponent(documentId)
-      }/review-status`,
+      `/api/admin/clients/${encodeURIComponent(clientId)}/documents/${encodeURIComponent(documentId)}/review-status`,
       "PATCH",
-      {
-        reviewStatus
-      }
+      { reviewStatus }
     );
+
+    if (!isCurrentAdminClientSelection(clientId, selectionVersion)) return;
 
     showAdminDocumentReviewMessage(
       "Document review status updated.",
       "success"
     );
 
-    await loadAdminClientDocuments(
-      clientId
-    );
+    await loadAdminClientDocuments(clientId);
 
-    await loadAdminClientSummary(
-      clientId
-    );
+    if (!isCurrentAdminClientSelection(clientId, selectionVersion)) return;
+
+    await loadAdminClientSummary(clientId);
+
   } catch (error) {
+    if (!isCurrentAdminClientSelection(clientId, selectionVersion)) return;
+
     showAdminDocumentReviewMessage(
       error.message ||
         "The review status could not be updated.",
@@ -1990,9 +2617,11 @@ function renderAdminClientMessages(
 async function loadAdminClientMessages(
   clientId
 ) {
-  const target = getAdminElement(
-    "adminMessageList"
-  );
+  const selectionVersion = adminDirectoryState.selectionVersion;
+
+  if (!isCurrentAdminClientSelection(clientId, selectionVersion)) return;
+
+  const target = getAdminElement("adminMessageList");
 
   clearAdminChildren(target);
 
@@ -2001,19 +2630,17 @@ async function loadAdminClientMessages(
   );
 
   try {
-    const data =
-      await fetchProtectedAdminJson(
-        `/api/admin/clients/${
-          encodeURIComponent(clientId)
-        }/messages?limit=${
-          adminMessageState.limit
-        }`
-      );
-
-    renderAdminClientMessages(
-      data.messages
+    const data = await fetchProtectedAdminJson(
+      `/api/admin/clients/${encodeURIComponent(clientId)}/messages?limit=${adminMessageState.limit}`
     );
+
+    if (!isCurrentAdminClientSelection(clientId, selectionVersion)) return;
+
+    renderAdminClientMessages(data.messages);
+
   } catch (error) {
+    if (!isCurrentAdminClientSelection(clientId, selectionVersion)) return;
+
     showAdminMessageCenterStatus(
       error.message ||
         "Secure client messages could not be loaded.",
@@ -2026,17 +2653,22 @@ async function sendAdminClientMessage(
   clientId,
   messageText
 ) {
+  const selectionVersion = adminDirectoryState.selectionVersion;
+
+  if (!isCurrentAdminClientSelection(clientId, selectionVersion)) {
+    return false;
+  }
+
   try {
-    const data =
-      await sendProtectedAdminJson(
-        `/api/admin/clients/${
-          encodeURIComponent(clientId)
-        }/messages`,
-        "POST",
-        {
-          messageText
-        }
-      );
+    const data = await sendProtectedAdminJson(
+      `/api/admin/clients/${encodeURIComponent(clientId)}/messages`,
+      "POST",
+      { messageText }
+    );
+
+    if (!isCurrentAdminClientSelection(clientId, selectionVersion)) {
+      return false;
+    }
 
     showAdminMessageCenterStatus(
       data.message ||
@@ -2044,12 +2676,15 @@ async function sendAdminClientMessage(
       "success"
     );
 
-    await loadAdminClientMessages(
-      clientId
-    );
+    await loadAdminClientMessages(clientId);
 
-    return true;
+    return isCurrentAdminClientSelection(clientId, selectionVersion);
+
   } catch (error) {
+    if (!isCurrentAdminClientSelection(clientId, selectionVersion)) {
+      return false;
+    }
+
     showAdminMessageCenterStatus(
       error.message ||
         "The secure client message could not be sent.",
@@ -2384,9 +3019,11 @@ async function loadAdminClientAppointments(
 async function loadAdminClientDocuments(
   clientId
 ) {
-  const target = getAdminElement(
-    "adminDocumentReviewList"
-  );
+  const selectionVersion = adminDirectoryState.selectionVersion;
+
+  if (!isCurrentAdminClientSelection(clientId, selectionVersion)) return;
+
+  const target = getAdminElement("adminDocumentReviewList");
 
   clearAdminChildren(target);
 
@@ -2395,12 +3032,11 @@ async function loadAdminClientDocuments(
   );
 
   try {
-    const data =
-      await fetchProtectedAdminJson(
-        `/api/admin/clients/${
-          encodeURIComponent(clientId)
-        }/documents`
-      );
+    const data = await fetchProtectedAdminJson(
+      `/api/admin/clients/${encodeURIComponent(clientId)}/documents`
+    );
+
+    if (!isCurrentAdminClientSelection(clientId, selectionVersion)) return;
 
     if (
       !Array.isArray(data.documents) ||
@@ -2413,26 +3049,25 @@ async function loadAdminClientDocuments(
       return;
     }
 
-    data.documents.forEach(
-      (documentRecord) => {
-        target.appendChild(
-          createAdminDocumentReviewCard(
-            clientId,
-            documentRecord
-          )
-        );
-      }
-    );
+    data.documents.forEach((documentRecord) => {
+      target.appendChild(
+        createAdminDocumentReviewCard(
+          clientId,
+          documentRecord
+        )
+      );
+    });
 
     showAdminDocumentReviewMessage(
       `${data.documents.length} stored document${
-        data.documents.length === 1
-          ? ""
-          : "s"
+        data.documents.length === 1 ? "" : "s"
       } available for authorized review.`,
       "success"
     );
+
   } catch (error) {
+    if (!isCurrentAdminClientSelection(clientId, selectionVersion)) return;
+
     showAdminDocumentReviewMessage(
       error.message ||
         "The document review list could not be loaded.",
@@ -2501,6 +3136,10 @@ function displayAdminClientSummary(data) {
  * selected client, Executive Administrator only.
  */
 async function loadAdminFullTaxIntakes(clientId) {
+  const selectionVersion = adminDirectoryState.selectionVersion;
+
+  if (!isCurrentAdminClientSelection(clientId, selectionVersion)) return;
+
   const section = getAdminElement(
     "adminFullTaxIntakeSection"
   );
@@ -2539,7 +3178,7 @@ async function loadAdminFullTaxIntakes(clientId) {
 
     // Ignore responses from an outdated client selection.
     if (
-      adminDirectoryState.selectedClientId !== clientId ||
+      !isCurrentAdminClientSelection(clientId, selectionVersion) ||
       !adminAuditState.accessEnabled
     ) {
       return;
@@ -2555,7 +3194,7 @@ async function loadAdminFullTaxIntakes(clientId) {
   } catch (error) {
     // Do not show errors from an outdated selection.
     if (
-      adminDirectoryState.selectedClientId !== clientId
+      !isCurrentAdminClientSelection(clientId, selectionVersion)
     ) {
       return;
     }
@@ -2568,26 +3207,25 @@ async function loadAdminFullTaxIntakes(clientId) {
   }
 }
 
+function isCurrentAdminClientSelection(clientId, selectionVersion) {
+  return (
+    Boolean(clientId) &&
+    adminDirectoryState.selectedClientId === clientId &&
+    adminDirectoryState.selectionVersion === selectionVersion
+  );
+}
+
 async function loadAdminClientSummary(clientId) {
-  if (!clientId) {
-    return;
-  }
+  if (!clientId) return;
+
+  clearAdminSelectedClientWorkflow();
 
   adminDirectoryState.selectedClientId = clientId;
 
-  // Sprint 2R.2D — Clear previously selected intake data.
-  const fullIntakeSection = getAdminElement(
-    "adminFullTaxIntakeSection"
-  );
+  const selectionVersion = adminDirectoryState.selectionVersion;
 
-  clearAdminChildren(
-    getAdminElement("adminFullTaxIntakeContent")
-  );
-
-  if (fullIntakeSection) {
-    fullIntakeSection.hidden = true;
-  }
-
+  const isCurrentSelection = () =>
+    isCurrentAdminClientSelection(clientId, selectionVersion);
 
   showAdminSummaryMessage(
     "Loading the selected client summary..."
@@ -2595,44 +3233,32 @@ async function loadAdminClientSummary(clientId) {
 
   try {
     const data = await fetchProtectedAdminJson(
-      `/api/admin/clients/${
-        encodeURIComponent(clientId)
-      }/summary`
+      `/api/admin/clients/${encodeURIComponent(clientId)}/summary`
     );
 
-    // Ignore a response if the selected client changed
-    // while the summary request was pending.
-    if (adminDirectoryState.selectedClientId !== clientId) {
-      return;
-    }
+    if (!isCurrentSelection()) return;
 
     displayAdminClientSummary(data);
 
-    // Sprint 2R.2D — Load complete Tax Intake details.
-    if (adminDirectoryState.selectedClientId === clientId) {
-      await loadAdminFullTaxIntakes(clientId);
-    }
+    await loadAdminFullTaxIntakes(clientId);
+    if (!isCurrentSelection()) return;
 
-    await loadAdminClientMessages(
-      clientId
-    );
+    await loadAdminClientMessages(clientId);
+    if (!isCurrentSelection()) return;
 
+    await loadAdminClientDocuments(clientId);
+    if (!isCurrentSelection()) return;
 
-    await loadAdminClientDocuments(
-      clientId
-    );
+    await loadAdminClientDirectory(adminDirectoryState.page);
 
-    await loadAdminClientDirectory(
-      adminDirectoryState.page
-    );
   } catch (error) {
+    if (!isCurrentSelection()) return;
+
     const summaryContent = getAdminElement(
       "adminClientSummaryContent"
     );
 
-    if (summaryContent) {
-      summaryContent.hidden = true;
-    }
+    if (summaryContent) summaryContent.hidden = true;
 
     showAdminSummaryMessage(
       error.message ||
@@ -2648,32 +3274,49 @@ async function loadAdminClientSummary(clientId) {
  * client's protected workflow when search is reset.
  */
 function clearAdminSelectedClientWorkflow() {
-  const summaryContent = getAdminElement(
-    "adminClientSummaryContent"
-  );
+  adminDirectoryState.requestVersion++;
+  adminDirectoryState.selectionVersion++;
+  adminDirectoryState.selectedClientId = null;
 
-  const fullIntakeSection = getAdminElement(
+  dismissAdminAccountManagementConfirmation();
+
+  for (const id of [
+    "adminClientSummaryContent",
     "adminFullTaxIntakeSection"
-  );
+  ]) {
+    const section = getAdminElement(id);
 
-  if (summaryContent) {
-    summaryContent.hidden = true;
+    if (section) section.hidden = true;
   }
 
-  if (fullIntakeSection) {
-    fullIntakeSection.hidden = true;
+  for (const id of [
+    "adminIntakeSummary",
+    "adminDocumentSummary",
+    "adminFullTaxIntakeContent",
+    "adminMessageList",
+    "adminDocumentReviewList"
+  ]) {
+    clearAdminChildren(getAdminElement(id));
   }
 
-  clearAdminChildren(
-    getAdminElement("adminIntakeSummary")
-  );
+  for (const id of [
+    "adminSummaryClientName",
+    "adminSummaryClientEmail",
+    "adminSummaryEmailVerified",
+    "adminSummaryTwoFactor",
+    "adminSummaryCreatedAt",
+    "adminSummaryUpdatedAt"
+  ]) {
+    setAdminText(id, "—");
+  }
 
-  clearAdminChildren(
-    getAdminElement("adminDocumentSummary")
-  );
+  const messageText = getAdminElement("adminMessageText");
 
-  clearAdminChildren(
-    getAdminElement("adminFullTaxIntakeContent")
+  if (messageText) messageText.value = "";
+
+  setAdminText(
+    "adminMessageCount",
+    "0 / 2000 characters"
   );
 
   setAdminText(
@@ -2681,51 +3324,82 @@ function clearAdminSelectedClientWorkflow() {
     "Select a client to load their Tax Intake information."
   );
 
+  showAdminMessageCenterStatus(
+    "Select a client to load secure messaging."
+  );
+
+  showAdminDocumentReviewMessage(
+    "Select a client to load authorized document review."
+  );
+
   showAdminSummaryMessage(
     "No client selected. Search for a client to view their protected workflow."
   );
 }
 
+function resetAdminClientDirectory(
+  directory = adminDirectoryState.directory
+) {
+  adminDirectoryState.directory = directory;
+  adminDirectoryState.search = "";
+  adminDirectoryState.page = 1;
+
+  const input = getAdminElement("adminClientSearch");
+
+  if (input) input.value = "";
+
+  clearAdminSelectedClientWorkflow();
+
+  clearAdminChildren(
+    getAdminElement("adminClientDirectory")
+  );
+
+  updateAdminPagination(null);
+  showAdminAccountManagementFeedback("");
+  showAdminDirectoryMessage(getAdminDirectorySearchPrompt());
+  updateAdminDirectoryControls();
+}
+
+function switchAdminClientDirectory(directory) {
+  if (
+    !adminAccountManagementState.accessEnabled ||
+    adminAccountManagementState.requestInProgress ||
+    (directory !== "active" && directory !== "archived") ||
+    directory === adminDirectoryState.directory
+  ) {
+    return;
+  }
+
+  resetAdminClientDirectory(directory);
+
+  getAdminElement("adminClientSearch")?.focus();
+}
+
 function setupAdminDirectoryControls() {
-  const searchForm = getAdminElement(
-    "adminClientSearchForm"
+  const searchForm = getAdminElement("adminClientSearchForm");
+  const searchInput = getAdminElement("adminClientSearch");
+  const clearButton = getAdminElement("adminClientSearchClear");
+  const previousButton = getAdminElement("adminPreviousPage");
+  const nextButton = getAdminElement("adminNextPage");
+
+  getAdminElement("adminActiveClientsButton")?.addEventListener(
+    "click",
+    () => switchAdminClientDirectory("active")
   );
 
-  const searchInput = getAdminElement(
-    "adminClientSearch"
+  getAdminElement("adminArchivedClientsButton")?.addEventListener(
+    "click",
+    () => switchAdminClientDirectory("archived")
   );
 
-  const clearButton = getAdminElement(
-    "adminClientSearchClear"
-  );
-
-  const previousButton = getAdminElement(
-    "adminPreviousPage"
-  );
-
-  const nextButton = getAdminElement(
-    "adminNextPage"
-  );
-
-    if (searchForm && searchInput) {
+  if (searchForm && searchInput) {
     searchForm.addEventListener("submit", function (event) {
       event.preventDefault();
 
-      const searchTerm =
-        searchInput.value.trim().slice(0, 100);
+      const searchTerm = searchInput.value.trim().slice(0, 100);
 
       if (!searchTerm) {
-        adminDirectoryState.search = "";
-        adminDirectoryState.selectedClientId = null;
-
-        clearAdminSelectedClientWorkflow();
-
-        const directoryTarget = getAdminElement(
-          "adminClientDirectory"
-        );
-
-        clearAdminChildren(directoryTarget);
-        updateAdminPagination(null);
+        resetAdminClientDirectory();
 
         showAdminDirectoryMessage(
           "Please enter a client's first name, last name, or email address."
@@ -2736,48 +3410,26 @@ function setupAdminDirectoryControls() {
       }
 
       adminDirectoryState.search = searchTerm;
-      adminDirectoryState.selectedClientId = null;
-      // Sprint 2R.3B — Clear previous client information.
+
       clearAdminSelectedClientWorkflow();
+      showAdminAccountManagementFeedback("");
 
       loadAdminClientDirectory(1);
     });
   }
 
-    if (clearButton && searchInput) {
+  if (clearButton && searchInput) {
     clearButton.addEventListener("click", function () {
-      searchInput.value = "";
-
-      adminDirectoryState.search = "";
-      adminDirectoryState.selectedClientId = null;
-
-      // Sprint 2R.3B — Clear all selected client information.
-      clearAdminSelectedClientWorkflow();
-
-        adminDirectoryState.page = 1;
-
-        const directoryTarget = getAdminElement(
-          "adminClientDirectory"
-        );
-
-        clearAdminChildren(directoryTarget);
-        updateAdminPagination(null);
-
-        showAdminDirectoryMessage(
-          "Search for a client using their first name, last name, or email address."
-        );
-
-        searchInput.focus();
-      });
-    }
+      resetAdminClientDirectory();
+      searchInput.focus();
+    });
+  }
 
   if (previousButton) {
     previousButton.addEventListener("click", function () {
       const pagination = adminDirectoryState.pagination;
 
-      if (!pagination?.hasPreviousPage) {
-        return;
-      }
+      if (!pagination?.hasPreviousPage) return;
 
       loadAdminClientDirectory(
         Math.max(1, pagination.page - 1)
@@ -2789,13 +3441,9 @@ function setupAdminDirectoryControls() {
     nextButton.addEventListener("click", function () {
       const pagination = adminDirectoryState.pagination;
 
-      if (!pagination?.hasNextPage) {
-        return;
-      }
+      if (!pagination?.hasNextPage) return;
 
-      loadAdminClientDirectory(
-        pagination.page + 1
-      );
+      loadAdminClientDirectory(pagination.page + 1);
     });
   }
 }
@@ -3177,6 +3825,8 @@ async function verifyAdminSession() {
     return;
   }
 
+  configureAdminAccountManagementAccess(null);
+
   const token = getStoredAdminToken();
 
   if (!token) {
@@ -3255,6 +3905,10 @@ async function verifyAdminSession() {
 
   displayAdminIdentity(data.admin);
 
+  configureAdminAccountManagementAccess(
+    data.admin
+  );
+
   configureAdminAuditAccess(
     data.admin
   );
@@ -3273,8 +3927,8 @@ async function verifyAdminSession() {
   clearAdminChildren(directoryTarget);
   updateAdminPagination(null);
 
-  showAdminDirectoryMessage(
-    "Search for a client using their first name, last name, or email address."
+    showAdminDirectoryMessage(
+    getAdminDirectorySearchPrompt()
   );
 
   await loadAdminNotifications();
