@@ -10,9 +10,10 @@ async function recordAdminAuditEvent({
   resourceType,
   resourceId,
   previousStatus,
-  newStatus
+  newStatus,
+  session = null
 }) {
-  return AuditLog.create({
+  const auditData = {
     administrator:
       administratorId,
 
@@ -30,7 +31,19 @@ async function recordAdminAuditEvent({
     previousStatus,
 
     newStatus
-  });
+  };
+
+  if (session) {
+    const [auditRecord] =
+      await AuditLog.create(
+        [auditData],
+        { session }
+      );
+
+    return auditRecord;
+  }
+
+  return AuditLog.create(auditData);
 }
 
 module.exports = {

@@ -1225,6 +1225,37 @@ section {
   margin: 0.7rem 0 0.35rem;
 }
 
+/* Sprint 2T.6 — Executive Administrator directory switch */
+.admin-directory-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-bottom: 1.25rem;
+}
+
+.admin-directory-switch[hidden] {
+  display: none;
+}
+
+.admin-directory-switch > .btn {
+  flex: 1 1 9rem;
+  min-width: 0;
+  text-align: center;
+  cursor: pointer;
+}
+
+.admin-directory-switch > .btn[aria-pressed="true"] {
+  background: var(--money-blue);
+  color: var(--white);
+  border-color: var(--money-blue);
+}
+
+.admin-directory-switch > .btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+
 .admin-client-search-form {
   margin-bottom: 1.5rem;
 }
@@ -1336,6 +1367,74 @@ section {
   width: 100%;
   border: none;
   cursor: pointer;
+}
+
+/* Sprint 2T.5 — Executive Administrator account management */
+
+.admin-client-management-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+}
+
+.admin-client-management-actions > .btn {
+  flex: 1 1 10rem;
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
+}
+
+.admin-account-confirmation {
+  margin-top: 1rem;
+  padding: 1.1rem;
+  background: var(--white);
+  border: 2px solid var(--money-blue);
+  border-radius: 16px;
+}
+
+.admin-account-confirmation h5 {
+  color: var(--deep-blue);
+  font-size: 1.05rem;
+  margin-bottom: 0.85rem;
+}
+
+.admin-account-confirmation p {
+  margin-bottom: 0.5rem;
+  color: var(--gray-text);
+  overflow-wrap: anywhere;
+}
+
+.admin-account-confirmation p strong {
+  color: var(--money-blue);
+}
+
+.admin-account-confirmation-description {
+  padding-top: 0.7rem;
+  margin-top: 0.7rem;
+  border-top: 1px solid var(--mint-green);
+  line-height: 1.6;
+}
+
+.admin-account-confirmation-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 1rem;
+}
+
+.admin-account-confirmation-buttons > .btn {
+  flex: 1 1 8rem;
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
+}
+
+.admin-client-management-actions > .btn:disabled,
+.admin-account-confirmation-buttons > .btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  transform: none;
 }
 
 .admin-pagination {

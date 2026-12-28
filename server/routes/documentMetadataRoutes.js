@@ -1,5 +1,6 @@
 const express = require("express");
 const path = require("path");
+const rejectUnsafeRequestData = require("../middleware/requestSecurityMiddleware");
 
 const protect = require(
   "../middleware/authMiddleware"
@@ -379,6 +380,7 @@ router.post(
   protect,
   requireClient,
   handleDocumentUploadMiddleware,
+  rejectUnsafeRequestData,
   async (req, res) => {
     let storedFileName = null;
 

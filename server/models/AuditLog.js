@@ -3,14 +3,19 @@ const mongoose = require("mongoose");
 const AUDIT_ACTIONS = Object.freeze([
   "document_review_status_changed",
   "appointment_status_changed",
-  "tax_intake_identity_viewed"
+  "tax_intake_identity_viewed",
+  "client_account_archived",
+  "client_account_restored",
+  "client_login_blocked",
+  "client_login_unblocked"
 ]);
 
 const AUDIT_RESOURCE_TYPES =
   Object.freeze([
     "document",
     "appointment",
-    "tax_intake"
+    "tax_intake",
+    "client_account"
   ]);
 
 const auditLogSchema =

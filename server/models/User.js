@@ -1,4 +1,7 @@
 const mongoose = require("mongoose");
+const {
+  isValidClientId
+} = require("../utils/clientIdUtils");
 
 const userSchema = new mongoose.Schema(
   {
@@ -32,6 +35,56 @@ const userSchema = new mongoose.Schema(
       type: String,
       enum: ["client", "general_admin", "executive_admin"],
       default: "client"
+    },
+
+    clientId: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      immutable: true,
+      validate: {
+        validator: isValidClientId,
+        message: "Invalid Mega Financial client ID."
+      }
+    },
+
+    isArchived: {
+      type: Boolean,
+      default: false
+    },
+
+    archivedAt: {
+      type: Date,
+      default: null
+    },
+
+    archivedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null
+    },
+
+    isLoginBlocked: {
+      type: Boolean,
+      default: false
+    },
+
+    loginBlockedAt: {
+      type: Date,
+      default: null
+    },
+
+    loginBlockedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null
+    },
+
+    sessionVersion: {
+      type: Number,
+      default: 0,
+      min: 0,
+      select: false
     },
 
                isEmailVerified: {
@@ -104,8 +157,20 @@ const userSchema = new mongoose.Schema(
       default: null
     }
   },
+
   {
     timestamps: true
+  }
+);
+
+userSchema.index(
+  { clientId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      clientId: { $type: "string" }
+    },
+    name: "unique_mega_financial_client_id"
   }
 );
 

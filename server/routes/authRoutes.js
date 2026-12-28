@@ -6,6 +6,10 @@ const User =
   require("../models/User");
 
 const {
+  generateClientId
+} = require("../utils/clientIdUtils");
+
+const {
   accountSecurityLimiter
 } = require(
   "../middleware/rateLimitMiddleware"
@@ -29,20 +33,96 @@ const {
 const router =
   express.Router();
 
+function isValidAuthenticationBody(body, requiredFields) {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return false;
+  }
+
+  const prototype = Object.getPrototypeOf(body);
+
+  if (prototype !== Object.prototype && prototype !== null) {
+    return false;
+  }
+
+  if (Object.keys(body).length !== requiredFields.length) {
+    return false;
+  }
+
+  return requiredFields.every((field) => {
+    if (!Object.hasOwn(body, field) || typeof body[field] !== "string") {
+      return false;
+    }
+
+    const value = body[field];
+
+    if (field === "password" || field === "confirmPassword") {
+      return value.length > 0;
+    }
+
+    const trimmed = value.trim();
+
+    if (field === "email") {
+      return /^[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+$/.test(trimmed);
+    }
+
+    if (field === "token") {
+      return /^[0-9a-f]{64}$/.test(trimmed);
+    }
+
+    return trimmed.length > 0;
+  });
+}
+
 function normalizeEmail(email) {
-  return String(email || "").trim().toLowerCase();
+  return email.trim().toLowerCase();
+}
+
+async function createClientWithUniqueId(clientData) {
+  const maxAttempts = 5;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      return await User.create({
+        ...clientData,
+        role: "client",
+        clientId: generateClientId()
+      });
+    } catch (error) {
+      const isClientIdCollision =
+        error.code === 11000 &&
+        (
+          error.keyPattern?.clientId === 1 ||
+          Object.prototype.hasOwnProperty.call(
+            error.keyValue || {},
+            "clientId"
+          )
+        );
+
+      if (!isClientIdCollision) {
+        throw error;
+      }
+
+      if (attempt === maxAttempts - 1) {
+        throw new Error(
+          "Unable to allocate a unique client ID."
+        );
+      }
+    }
+  }
 }
 
 router.post("/register", async (req, res) => {
   try {
-    const { fullName, email, phone, password, confirmPassword } = req.body;
-
-    if (!fullName || !email || !phone || !password || !confirmPassword) {
+    if (!isValidAuthenticationBody(req.body, [
+      "fullName", "email", "phone", "password", "confirmPassword"
+    ])) {
       return res.status(400).json({
         success: false,
-        message: "Please complete all required registration fields."
+        message: "Please provide valid registration fields."
       });
     }
+
+    const { fullName, email, phone, password, confirmPassword } = req.body;
 
     if (password !== confirmPassword) {
       return res.status(400).json({
@@ -75,7 +155,7 @@ router.post("/register", async (req, res) => {
       createEmailVerificationToken();
 
     const user =
-      await User.create({
+      await createClientWithUniqueId({
         fullName,
         email:
           normalizedEmail,
@@ -131,6 +211,7 @@ router.post("/register", async (req, res) => {
           : "Client account created successfully. Verification email delivery is temporarily unavailable; you can request another verification email later.",
       user: {
         id: user._id,
+        clientId: user.clientId,
         fullName: user.fullName,
         email: user.email,
         phone: user.phone,
@@ -168,9 +249,7 @@ router.post(
         );
 
       const suppliedBootstrapKey =
-        String(
-          req.get("X-Admin-Bootstrap-Key") || ""
-        );
+        req.get("X-Admin-Bootstrap-Key");
 
       if (
         process.env.NODE_ENV === "production" ||
@@ -181,6 +260,16 @@ router.post(
           success: false,
           message:
             "The requested resource is not available."
+        });
+      }
+
+      if (
+        typeof suppliedBootstrapKey !== "string" ||
+        suppliedBootstrapKey.length === 0
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: "Administrator bootstrap authorization failed."
         });
       }
 
@@ -212,6 +301,15 @@ router.post(
         });
       }
 
+      if (!isValidAuthenticationBody(req.body, [
+        "fullName", "email", "phone", "password", "confirmPassword"
+      ])) {
+        return res.status(400).json({
+          success: false,
+          message: "Please provide valid administrator fields."
+        });
+      }
+
       const {
         fullName,
         email,
@@ -219,20 +317,6 @@ router.post(
         password,
         confirmPassword
       } = req.body;
-
-      if (
-        !fullName ||
-        !email ||
-        !phone ||
-        !password ||
-        !confirmPassword
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Please complete all required administrator fields."
-        });
-      }
 
       if (password !== confirmPassword) {
         return res.status(400).json({
@@ -325,22 +409,14 @@ router.post(
       "If an eligible account exists for that email, a verification message will be sent.";
 
     try {
-      const normalizedEmail =
-        normalizeEmail(
-          req.body.email
-        );
-
-      if (!normalizedEmail) {
-        return res
-          .status(400)
-          .json({
-            success:
-              false,
-
-            message:
-              "Please enter your email address."
-          });
+      if (!isValidAuthenticationBody(req.body, ["email"])) {
+        return res.status(400).json({
+          success: false,
+          message: "Please enter a valid email address."
+        });
       }
+
+      const normalizedEmail = normalizeEmail(req.body.email);
 
       const user =
         await User.findOne({
@@ -428,22 +504,14 @@ router.post(
   accountSecurityLimiter,
   async (req, res) => {
     try {
-      const token =
-        String(
-          req.body.token || ""
-        ).trim();
-
-      if (!token) {
-        return res
-          .status(400)
-          .json({
-            success:
-              false,
-
-            message:
-              "The email verification link is invalid or expired."
-          });
+      if (!isValidAuthenticationBody(req.body, ["token"])) {
+        return res.status(400).json({
+          success: false,
+          message: "The email verification link is invalid or expired."
+        });
       }
+
+      const token = req.body.token.trim();
 
       const tokenHash =
         hashAccountSecurityToken(
@@ -532,22 +600,14 @@ router.post(
       "If an account exists for that email, password reset instructions will be sent.";
 
     try {
-      const normalizedEmail =
-        normalizeEmail(
-          req.body.email
-        );
-
-      if (!normalizedEmail) {
-        return res
-          .status(400)
-          .json({
-            success:
-              false,
-
-            message:
-              "Please enter your email address."
-          });
+      if (!isValidAuthenticationBody(req.body, ["email"])) {
+        return res.status(400).json({
+          success: false,
+          message: "Please enter a valid email address."
+        });
       }
+
+      const normalizedEmail = normalizeEmail(req.body.email);
 
       const user =
         await User.findOne({
@@ -632,36 +692,17 @@ router.post(
   accountSecurityLimiter,
   async (req, res) => {
     try {
-      const token =
-        String(
-          req.body.token || ""
-        ).trim();
-
-      const password =
-        String(
-          req.body.password || ""
-        );
-
-      const confirmPassword =
-        String(
-          req.body.confirmPassword || ""
-        );
-
-      if (
-        !token ||
-        !password ||
-        !confirmPassword
-      ) {
-        return res
-          .status(400)
-          .json({
-            success:
-              false,
-
-            message:
-              "Please complete all password reset fields."
-          });
+      if (!isValidAuthenticationBody(req.body, [
+        "token", "password", "confirmPassword"
+      ])) {
+        return res.status(400).json({
+          success: false,
+          message: "Please provide valid password reset fields."
+        });
       }
+
+      const token = req.body.token.trim();
+      const { password, confirmPassword } = req.body;
 
       if (
         password !==
@@ -813,18 +854,18 @@ router.post(
 
 router.post("/login", async (req, res) => {
   try {
-    const { email, password } = req.body;
-
-    if (!email || !password) {
+    if (!isValidAuthenticationBody(req.body, ["email", "password"])) {
       return res.status(400).json({
         success: false,
-        message: "Please enter your email and password."
+        message: "Please enter a valid email and password."
       });
     }
 
+    const { email, password } = req.body;
+
     const normalizedEmail = normalizeEmail(email);
 
-    const user = await User.findOne({ email: normalizedEmail }).select("+passwordHash");
+    const user = await User.findOne({ email: normalizedEmail }).select("+passwordHash +sessionVersion");
 
     if (!user) {
       return res.status(401).json({
@@ -839,6 +880,37 @@ router.post("/login", async (req, res) => {
       return res.status(401).json({
         success: false,
         message: "Invalid email or password."
+      });
+    }
+
+    if (
+      user.role === "client" &&
+      user.isLoginBlocked === true
+    ) {
+      return res.status(403).json({
+        success: false,
+        code: "CLIENT_LOGIN_BLOCKED",
+        message:
+          "Your account access has been restricted. Please contact Mega Financial for assistance."
+      });
+    }
+
+    const sessionVersion =
+      user.sessionVersion === undefined
+        ? 0
+        : user.sessionVersion;
+
+    if (
+      user.role === "client" &&
+      (
+        !Number.isSafeInteger(sessionVersion) ||
+        sessionVersion < 0
+      )
+    ) {
+      return res.status(500).json({
+        success: false,
+        message:
+          "Account authentication could not be completed."
       });
     }
 
@@ -866,11 +938,16 @@ router.post("/login", async (req, res) => {
       {
         id: user._id,
         email: user.email,
-        role: user.role
+        role: user.role,
+
+        ...(user.role === "client"
+          ? { sessionVersion }
+          : {})
       },
       process.env.JWT_SECRET,
       {
-        expiresIn: process.env.JWT_EXPIRES_IN || "1d"
+        expiresIn:
+          process.env.JWT_EXPIRES_IN || "1d"
       }
     );
 

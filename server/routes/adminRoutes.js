@@ -43,10 +43,20 @@ const {
   DEFAULT_ADMIN_CLIENT_LIMIT,
   MAX_ADMIN_CLIENT_LIMIT,
   escapeRegularExpression,
+  hasOnlyAllowedQueryFields,
   parseBoundedPositiveInteger,
+  parseAdminClientSearch,
   buildSafeClientDirectoryEntry,
   buildSafeClientAccountSummary
 } = require("../utils/adminClientViewUtils");
+
+const {
+  buildClientArchiveFilter,
+  buildClientArchiveUpdate,
+  buildClientLoginBlockFilter,
+  buildClientLoginBlockUpdate,
+  buildSafeClientManagementRecord
+} = require("../utils/adminClientManagementUtils");
 
 const router = express.Router();
 
@@ -91,20 +101,9 @@ const DEFAULT_ADMIN_MESSAGE_LIMIT = 25;
 const MAX_ADMIN_MESSAGE_LIMIT = 50;
 
 function parseAdminMessageLimit(value) {
-  const parsed = Number.parseInt(
+  return parseBoundedPositiveInteger(
     value,
-    10
-  );
-
-  if (
-    !Number.isInteger(parsed) ||
-    parsed < 1
-  ) {
-    return DEFAULT_ADMIN_MESSAGE_LIMIT;
-  }
-
-  return Math.min(
-    parsed,
+    DEFAULT_ADMIN_MESSAGE_LIMIT,
     MAX_ADMIN_MESSAGE_LIMIT
   );
 }
@@ -250,18 +249,24 @@ router.get(
   requireExecutiveAdmin,
   async (req, res) => {
     try {
-      const page =
-        parseBoundedPositiveInteger(
-          req.query.page,
-          1
-        );
+      const query = req.query;
 
-      const limit =
-        parseBoundedPositiveInteger(
-          req.query.limit,
-          10,
-          25
-        );
+      if (!hasOnlyAllowedQueryFields(query, ["page", "limit"])) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid audit activity query parameters."
+        });
+      }
+
+      const page = parseBoundedPositiveInteger(query.page, 1);
+      const limit = parseBoundedPositiveInteger(query.limit, 10, 25);
+
+      if (page === null || limit === null) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid audit activity page or limit."
+        });
+      }
 
       const skip =
         (page - 1) * limit;
@@ -353,32 +358,521 @@ router.get("/me", protect, requireAdmin, (req, res) => {
   });
 });
 
-router.get("/clients", protect, requireAdmin, async (req, res) => {
-  try {
-    const page = parseBoundedPositiveInteger(
-      req.query.page,
-      1
+function handleClientArchiveChange(shouldArchive) {
+  return async (req, res) => {
+    res.setHeader(
+      "Cache-Control",
+      "private, no-store, max-age=0"
     );
 
+    let session = null;
+
+    try {
+      const { clientId } = req.params;
+
+      if (
+        typeof clientId !== "string" ||
+        !/^[0-9a-fA-F]{24}$/.test(clientId)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "A valid client identifier is required."
+        });
+      }
+
+      const clientProjection =
+        "_id clientId fullName email " +
+        "isArchived archivedAt isLoginBlocked";
+
+      session = await mongoose.startSession();
+
+      const result =
+        await session.withTransaction(async () => {
+          const updatedClient =
+            await User.findOneAndUpdate(
+              buildClientArchiveFilter(
+                clientId,
+                shouldArchive
+              ),
+
+              buildClientArchiveUpdate(
+                shouldArchive,
+                req.user.id
+              ),
+
+              {
+                new: true,
+                runValidators: true,
+                session
+              }
+            )
+              .select(clientProjection)
+              .lean();
+
+          if (!updatedClient) {
+            const existingClient =
+              await User.findOne({
+                _id: clientId,
+                role: "client"
+              })
+                .session(session)
+                .select(clientProjection)
+                .lean();
+
+            if (!existingClient) {
+              return {
+                status: 404,
+                body: {
+                  success: false,
+                  message:
+                    "The requested client account was not found."
+                }
+              };
+            }
+
+            if (
+              (existingClient.isArchived === true) !==
+              shouldArchive
+            ) {
+              return {
+                status: 409,
+                body: {
+                  success: false,
+                  message:
+                    "The client account status changed. Please refresh and try again."
+                }
+              };
+            }
+
+            return {
+              status: 200,
+              body: {
+                success: true,
+                changed: false,
+
+                message: shouldArchive
+                  ? "The client account is already archived."
+                  : "The client account is already active.",
+
+                client:
+                  buildSafeClientManagementRecord(
+                    existingClient
+                  )
+              }
+            };
+          }
+
+          await recordAdminAuditEvent({
+            administratorId:
+              req.user.id,
+
+            administratorRole:
+              req.user.role,
+
+            clientId:
+              updatedClient._id,
+
+            action: shouldArchive
+              ? "client_account_archived"
+              : "client_account_restored",
+
+            resourceType:
+              "client_account",
+
+            resourceId:
+              updatedClient._id,
+
+            previousStatus: shouldArchive
+              ? "active"
+              : "archived",
+
+            newStatus: shouldArchive
+              ? "archived"
+              : "active",
+
+            session
+          });
+
+          return {
+            status: 200,
+            body: {
+              success: true,
+              changed: true,
+
+              message: shouldArchive
+                ? "Client account successfully archived."
+                : "Client account successfully restored.",
+
+              client:
+                buildSafeClientManagementRecord(
+                  updatedClient
+                )
+            }
+          };
+        });
+
+      return res
+        .status(result.status)
+        .json(result.body);
+
+    } catch (error) {
+      console.error(
+        "Client archive status transaction failed."
+      );
+
+      return res.status(500).json({
+        success: false,
+        message:
+          "The client account status could not be updated."
+      });
+
+    } finally {
+      if (session) {
+        try {
+          await session.endSession();
+        } catch (cleanupError) {
+          console.error(
+            "Client archive session cleanup failed."
+          );
+        }
+      }
+    }
+  };
+}
+
+/**
+ * Sprint 2T.3
+ * Executive Administrator-only client account archiving.
+ *
+ * Non-destructive.
+ * Login eligibility remains independent.
+ */
+router.patch(
+  "/clients/:clientId/archive",
+  protect,
+  requireExecutiveAdmin,
+  handleClientArchiveChange(true)
+);
+
+/**
+ * Sprint 2T.3
+ * Executive Administrator-only client account restoration.
+ */
+router.patch(
+  "/clients/:clientId/restore",
+  protect,
+  requireExecutiveAdmin,
+  handleClientArchiveChange(false)
+);
+
+function handleClientLoginBlockChange(shouldBlock) {
+  return async (req, res) => {
+    res.setHeader(
+      "Cache-Control",
+      "private, no-store, max-age=0"
+    );
+
+    let session = null;
+
+    try {
+      const { clientId } = req.params;
+
+      if (
+        typeof clientId !== "string" ||
+        !/^[0-9a-fA-F]{24}$/.test(clientId)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "A valid client identifier is required."
+        });
+      }
+
+      const clientProjection =
+        "_id clientId fullName email " +
+        "isArchived archivedAt isLoginBlocked";
+
+      session = await mongoose.startSession();
+
+      const result =
+        await session.withTransaction(async () => {
+          const existingClient =
+            await User.findOne({
+              _id: clientId,
+              role: "client"
+            })
+              .session(session)
+              .select(
+                clientProjection + " sessionVersion"
+              )
+              .lean();
+
+          if (!existingClient) {
+            return {
+              status: 404,
+              body: {
+                success: false,
+                message:
+                  "The requested client account was not found."
+              }
+            };
+          }
+
+          if (
+            (existingClient.isLoginBlocked === true) ===
+            shouldBlock
+          ) {
+            return {
+              status: 200,
+              body: {
+                success: true,
+                changed: false,
+
+                message: shouldBlock
+                  ? "Client login is already blocked."
+                  : "Client login is already permitted.",
+
+                client:
+                  buildSafeClientManagementRecord(
+                    existingClient
+                  )
+              }
+            };
+          }
+
+          const currentSessionVersion =
+            existingClient.sessionVersion === undefined
+              ? 0
+              : existingClient.sessionVersion;
+
+          if (
+            !Number.isSafeInteger(currentSessionVersion) ||
+            currentSessionVersion < 0 ||
+            (
+              shouldBlock &&
+              currentSessionVersion === Number.MAX_SAFE_INTEGER
+            ) ||
+            (
+              !shouldBlock &&
+              currentSessionVersion === 0
+            )
+          ) {
+            return {
+              status: 409,
+              body: {
+                success: false,
+                message:
+                  "The client session state is inconsistent. Please contact technical support."
+              }
+            };
+          }
+
+          const updatedClient =
+            await User.findOneAndUpdate(
+              buildClientLoginBlockFilter(
+                clientId,
+                shouldBlock,
+                existingClient.sessionVersion
+              ),
+
+              buildClientLoginBlockUpdate(
+                shouldBlock,
+                req.user.id
+              ),
+
+              {
+                new: true,
+                runValidators: true,
+                session
+              }
+            )
+              .select(clientProjection)
+              .lean();
+
+          if (!updatedClient) {
+            return {
+              status: 409,
+              body: {
+                success: false,
+                message:
+                  "The client account status changed. Please refresh and try again."
+              }
+            };
+          }
+
+          await recordAdminAuditEvent({
+            administratorId:
+              req.user.id,
+
+            administratorRole:
+              req.user.role,
+
+            clientId:
+              updatedClient._id,
+
+            action: shouldBlock
+              ? "client_login_blocked"
+              : "client_login_unblocked",
+
+            resourceType:
+              "client_account",
+
+            resourceId:
+              updatedClient._id,
+
+            previousStatus: shouldBlock
+              ? "login_permitted"
+              : "login_blocked",
+
+            newStatus: shouldBlock
+              ? "login_blocked"
+              : "login_permitted",
+
+            session
+          });
+
+          return {
+            status: 200,
+            body: {
+              success: true,
+              changed: true,
+
+              message: shouldBlock
+                ? "Client login successfully blocked."
+                : "Client login successfully restored.",
+
+              client:
+                buildSafeClientManagementRecord(
+                  updatedClient
+                )
+            }
+          };
+        });
+
+      return res
+        .status(result.status)
+        .json(result.body);
+
+    } catch (error) {
+      console.error(
+        "Client login restriction transaction failed."
+      );
+
+      return res.status(500).json({
+        success: false,
+        message:
+          "The client login status could not be updated."
+      });
+
+    } finally {
+      if (session) {
+        try {
+          await session.endSession();
+        } catch (cleanupError) {
+          console.error(
+            "Client login restriction session cleanup failed."
+          );
+        }
+      }
+    }
+  };
+}
+
+/**
+ * Sprint 2T.4
+ * Executive Administrator-only client login blocking.
+ */
+router.patch(
+  "/clients/:clientId/block",
+  protect,
+  requireExecutiveAdmin,
+  handleClientLoginBlockChange(true)
+);
+
+/**
+ * Sprint 2T.4
+ * Executive Administrator-only client login restoration.
+ */
+router.patch(
+  "/clients/:clientId/unblock",
+  protect,
+  requireExecutiveAdmin,
+  handleClientLoginBlockChange(false)
+);
+
+function buildAdminClientAccessFilter(clientId, administratorRole) {
+  const filter = {
+    _id: clientId,
+    role: "client"
+  };
+
+  if (administratorRole !== "executive_admin") {
+    filter.isArchived = { $ne: true };
+  }
+
+  return filter;
+}
+router.get("/clients", protect, requireAdmin, async (req, res) => {
+  res.setHeader(
+    "Cache-Control",
+    "private, no-store, max-age=0"
+  );
+
+  try {
+    const query = req.query;
+
+    if (!hasOnlyAllowedQueryFields(query, ["page", "limit", "search", "directory"])) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid client directory query parameters."
+      });
+    }
+
+    const page = parseBoundedPositiveInteger(query.page, 1);
+
     const limit = parseBoundedPositiveInteger(
-      req.query.limit,
+      query.limit,
       DEFAULT_ADMIN_CLIENT_LIMIT,
       MAX_ADMIN_CLIENT_LIMIT
     );
 
-    const rawSearch =
-      typeof req.query.search === "string"
-        ? req.query.search.trim().slice(0, 100)
-        : "";
+    const rawSearch = parseAdminClientSearch(query.search);
+
+    if (page === null || limit === null || rawSearch === null) {
+      return res.status(400).json({
+        success: false,
+        message: "Provide a valid client search, page and limit."
+      });
+    }
+
+    const directory =
+      query.directory === undefined ? "active" : query.directory;
+
+    if (directory !== "active" && directory !== "archived") {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid client directory. Use active or archived."
+      });
+    }
+
+    if (
+      directory === "archived" &&
+      req.user.role !== "executive_admin"
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "Only Executive Administrators can access archived clients."
+      });
+    }
+
+    const safeSearch = escapeRegularExpression(rawSearch);
 
     const clientQuery = {
-      role: "client"
-    };
+      role: "client",
+      isArchived: directory === "archived" ? true : { $ne: true },
 
-    if (rawSearch) {
-      const safeSearch = escapeRegularExpression(rawSearch);
-
-      clientQuery.$or = [
+      $or: [
         {
           fullName: {
             $regex: safeSearch,
@@ -391,8 +885,8 @@ router.get("/clients", protect, requireAdmin, async (req, res) => {
             $options: "i"
           }
         }
-      ];
-    }
+      ]
+    };
 
     const skip = (page - 1) * limit;
 
@@ -400,7 +894,12 @@ router.get("/clients", protect, requireAdmin, async (req, res) => {
       User.find(clientQuery)
         .select(
           "_id fullName email isEmailVerified " +
-          "twoFactorEnabled createdAt updatedAt"
+          "twoFactorEnabled createdAt updatedAt" +
+          (
+            req.user.role === "executive_admin"
+              ? " isArchived isLoginBlocked"
+              : ""
+          )
         )
         .sort({
           createdAt: -1,
@@ -422,7 +921,11 @@ router.get("/clients", protect, requireAdmin, async (req, res) => {
       success: true,
       message: "Authorized client directory retrieved.",
       clients: clientUsers.map(
-        buildSafeClientDirectoryEntry
+        (clientUser) =>
+          buildSafeClientDirectoryEntry(
+            clientUser,
+            req.user.role
+          )
       ),
       pagination: {
         page,
@@ -432,7 +935,8 @@ router.get("/clients", protect, requireAdmin, async (req, res) => {
         hasPreviousPage: page > 1,
         hasNextPage: page < totalPages
       },
-      search: rawSearch
+      search: rawSearch,
+      directory
     });
   } catch (error) {
     res.status(500).json({
@@ -982,6 +1486,11 @@ router.get(
   protect,
   requireAdmin,
   async (req, res) => {
+    res.setHeader(
+      "Cache-Control",
+      "private, no-store, max-age=0"
+    );
+
     try {
       const { clientId } = req.params;
 
@@ -992,13 +1501,17 @@ router.get(
         });
       }
 
-      const clientUser = await User.findOne({
-        _id: clientId,
-        role: "client"
-      })
+      const clientUser = await User.findOne(
+        buildAdminClientAccessFilter(clientId, req.user.role)
+      )
         .select(
           "_id fullName email role isEmailVerified " +
-          "twoFactorEnabled createdAt updatedAt"
+          "twoFactorEnabled createdAt updatedAt" +
+          (
+            req.user.role === "executive_admin"
+              ? " isArchived isLoginBlocked"
+              : ""
+          )
         )
         .lean();
 
@@ -1096,7 +1609,10 @@ router.get(
         success: true,
         message:
           "Authorized read-only client summary retrieved.",
-        client: buildSafeClientAccountSummary(clientUser),
+        client: buildSafeClientAccountSummary(
+          clientUser,
+          req.user.role
+        ),
         intakeSummary: intakeSummaries.map((intake) => {
           return {
             id: intake._id,
@@ -1139,10 +1655,9 @@ router.get(
       }
 
       const clientExists =
-        await User.exists({
-          _id: clientId,
-          role: "client"
-        });
+        await User.exists(
+          buildAdminClientAccessFilter(clientId, req.user.role)
+        );
 
       if (!clientExists) {
         return res.status(404).json({
@@ -1207,6 +1722,17 @@ router.get(
           success: false,
           message:
             "Valid client and document identifiers are required."
+        });
+      }
+
+      const clientExists = await User.exists(
+        buildAdminClientAccessFilter(clientId, req.user.role)
+      );
+
+      if (!clientExists) {
+        return res.status(404).json({
+          success: false,
+          message: "The requested document is not available."
         });
       }
 
@@ -1309,6 +1835,17 @@ router.patch(
         typeof req.body.reviewStatus === "string"
           ? req.body.reviewStatus.trim()
           : "";
+
+      const clientExists = await User.exists(
+        buildAdminClientAccessFilter(clientId, req.user.role)
+      );
+
+      if (!clientExists) {
+        return res.status(404).json({
+          success: false,
+          message: "The requested document is not available."
+        });
+      }
 
       const documentRecord =
         await DocumentMetadata.findOne({
@@ -1415,10 +1952,9 @@ router.get(
       }
 
       const clientExists =
-        await User.exists({
-          _id: clientId,
-          role: "client"
-        });
+        await User.exists(
+          buildAdminClientAccessFilter(clientId, req.user.role)
+        );
 
       if (!clientExists) {
         return res.status(404).json({
@@ -1506,11 +2042,28 @@ router.get(
         });
       }
 
-      const clientExists =
-        await User.exists({
-          _id: clientId,
-          role: "client"
+      const query = req.query;
+
+      if (!hasOnlyAllowedQueryFields(query, ["limit"])) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid client message query parameters."
         });
+      }
+
+      const limit = parseAdminMessageLimit(query.limit);
+
+      if (limit === null) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid client message limit."
+        });
+      }
+
+      const clientExists =
+        await User.exists(
+          buildAdminClientAccessFilter(clientId, req.user.role)
+        );
 
       if (!clientExists) {
         return res.status(404).json({
@@ -1519,11 +2072,6 @@ router.get(
             "The requested client record was not found."
         });
       }
-
-      const limit =
-        parseAdminMessageLimit(
-          req.query.limit
-        );
 
       const messages =
         await Message.find({
@@ -1578,10 +2126,9 @@ router.post(
       }
 
       const clientExists =
-        await User.exists({
-          _id: clientId,
-          role: "client"
-        });
+        await User.exists(
+          buildAdminClientAccessFilter(clientId, req.user.role)
+        );
 
       if (!clientExists) {
         return res.status(404).json({

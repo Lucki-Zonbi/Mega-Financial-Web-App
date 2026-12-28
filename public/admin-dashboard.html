@@ -177,6 +177,30 @@
             </div>
           </div>
 
+          <div
+            id="adminClientDirectoryControls"
+            class="admin-directory-switch"
+            role="group"
+            aria-label="Client directory"
+            hidden
+          >
+            <button
+              type="button"
+              id="adminActiveClientsButton"
+              class="btn secondary-btn"
+              aria-pressed="true"
+              disabled
+            >Active Clients</button>
+
+            <button
+              type="button"
+              id="adminArchivedClientsButton"
+              class="btn secondary-btn"
+              aria-pressed="false"
+              disabled
+            >Archived Clients</button>
+          </div>
+
           <form
             id="adminClientSearchForm"
             class="admin-client-search-form">
@@ -221,6 +245,13 @@
             administrator session is confirmed.
           </p>
 
+          <p
+            id="adminAccountManagementFeedback"
+            class="admin-directory-message"
+            role="status"
+            aria-live="polite"
+            hidden
+          ></p>
           <div
             id="adminClientDirectory"
             class="admin-client-directory"

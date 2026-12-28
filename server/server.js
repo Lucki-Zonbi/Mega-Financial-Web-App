@@ -3,8 +3,10 @@ const cors = require("cors");
 const helmet = require("helmet");
 const path = require("path");
 require("dotenv").config();
+
 const connectDB = require("./config/db");
 const { apiLimiter, authLimiter } = require("./middleware/rateLimitMiddleware");
+const rejectUnsafeRequestData = require("./middleware/requestSecurityMiddleware");
 
 const {
   validateDocumentStorageConfiguration
@@ -124,6 +126,7 @@ app.use(  express.urlencoded({
     extended: true, limit:"100kb"})
 );
 
+app.use("/api", rejectUnsafeRequestData);
 app.use("/api/auth", authLimiter, authRoutes);
 app.use("/api/client", clientRoutes);
 app.use("/api/admin", adminRoutes);

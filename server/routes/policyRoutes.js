@@ -128,8 +128,20 @@ router.get(
           )
           .lean();
 
+      const developmentPolicyExempt =
+        process.env.NODE_ENV === "development" &&
+        process.env.DEV_POLICY_ACKNOWLEDGEMENT_EXEMPTION === "true" &&
+        mongoose.connection.readyState === 1 &&
+        mongoose.connection.name === "mega_financial_dev" &&
+        ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
+          req.socket?.remoteAddress
+        );
+
+      res.setHeader("Cache-Control", "private, no-store, max-age=0");
+
       return res.status(200).json({
         success: true,
+        developmentPolicyExempt,
         ...buildPolicyStatus(
           acknowledgements
         )
