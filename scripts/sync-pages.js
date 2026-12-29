@@ -56,10 +56,28 @@ if (fs.existsSync(distDir)) {
 
 fs.mkdirSync(distDir, { recursive: true });
 
-fs.cpSync(publicDir, distDir, {
-  recursive: true,
-  force: true
-});
+function copyDirectoryForDeployment(source, destination) {
+  fs.mkdirSync(destination, { recursive: true });
+
+  for (const entry of fs.readdirSync(source, {
+    withFileTypes: true
+  })) {
+    const from = path.join(source, entry.name);
+    const to = path.join(destination, entry.name);
+
+    if (entry.isDirectory()) {
+      copyDirectoryForDeployment(from, to);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(from, to);
+    } else {
+      throw new Error(
+        `Unsupported deployment file: ${entry.name}`
+      );
+    }
+  }
+}
+
+copyDirectoryForDeployment(publicDir, distDir);
 
 const forbiddenDeploymentPath =
   findForbiddenDeploymentPath(distDir);
