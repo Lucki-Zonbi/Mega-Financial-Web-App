@@ -8,8 +8,51 @@
 
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./css/style.css" />
+  <link rel="stylesheet" href="./css/saturday-walk-in.css" />
 </head>
 <body>
+
+  <dialog
+    id="saturdayWalkInNotice"
+    class="saturday-walk-in-notice"
+    aria-labelledby="saturdayWalkInHeading"
+    aria-describedby="saturdayWalkInDate saturdayWalkInDetails saturdayWalkInHours"
+  >
+    <div class="saturday-walk-in-content">
+      <img
+        src="./assets/images/mega-financial-logo.png"
+        alt="Mega Financial"
+        class="saturday-walk-in-logo"
+        width="2172"
+        height="724"
+      />
+
+      <p id="saturdayWalkInDate" class="saturday-walk-in-date">
+        Beginning Saturday, January 9, 2027
+      </p>
+
+      <h2 id="saturdayWalkInHeading">
+        Saturday Walk-Ins Welcome!
+      </h2>
+
+      <p id="saturdayWalkInDetails" class="saturday-walk-in-details">
+        No appointment needed. Walk in anytime on Saturdays.
+      </p>
+
+      <p id="saturdayWalkInHours" class="saturday-walk-in-hours">
+        11:00 AM – 5:00 PM
+      </p>
+
+      <button
+        type="button"
+        id="saturdayWalkInContinue"
+        class="saturday-walk-in-button"
+        autofocus
+      >
+        Visit Main Page
+      </button>
+    </div>
+  </dialog>
 
   <header id="site-header" class="site-header">
     <nav class="navbar">
@@ -234,6 +277,7 @@
     <p>&copy; 2026 Mega Financial. All rights reserved.</p>
   </footer>
 
+  <script src="./js/saturday-walk-in.js"></script>
   <script src="./js/privacyNotice.js"></script>
   <script src="./js/main.js"></script>
 </body>
