@@ -1,0 +1,106 @@
+/* Temporary Saturday walk-in announcement — homepage only */
+
+html.saturday-walk-in-open,
+html.saturday-walk-in-open body {
+  overflow: hidden;
+}
+
+.saturday-walk-in-notice {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: clamp(1.5rem, 5vw, 3rem);
+  border: 0;
+  overflow-y: auto;
+  color: var(--white);
+  background: linear-gradient(
+    135deg,
+    var(--deep-blue) 0%,
+    var(--money-blue) 60%,
+    var(--mint-green) 100%
+  );
+}
+
+.saturday-walk-in-notice[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.saturday-walk-in-notice::backdrop {
+  background: var(--deep-blue);
+}
+
+.saturday-walk-in-content {
+  width: 100%;
+  max-width: 800px;
+  margin: auto;
+  text-align: center;
+}
+
+.saturday-walk-in-logo {
+  display: block;
+  width: min(320px, 90%);
+  height: auto;
+  margin: 0 auto 2rem;
+}
+
+.saturday-walk-in-date {
+  color: var(--soft-green);
+  font-size: clamp(0.85rem, 4vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  margin-bottom: 1rem;
+}
+
+.saturday-walk-in-content h2 {
+  color: var(--white);
+  font-size: clamp(1.5rem, 4vw, 2.5rem);
+  line-height: 1.2;
+  margin-bottom: 1rem;
+}
+
+.saturday-walk-in-details {
+  font-size: clamp(1.1rem, 3vw, 1.5rem);
+  line-height: 1.5;
+}
+
+.saturday-walk-in-hours {
+  display: inline-block;
+  margin: 1.5rem auto 2rem;
+  padding: 0.65rem 1.25rem;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.10);
+  font-size: clamp(1.5rem, 5vw, 2.6rem);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.saturday-walk-in-button {
+  display: block;
+  margin: 0 auto;
+  padding: 1rem 2rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--white);
+  color: var(--deep-blue);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+}
+
+.saturday-walk-in-button:hover {
+  background: var(--soft-green);
+}
+
+.saturday-walk-in-button:focus-visible {
+  outline: 3px solid var(--soft-green);
+  outline-offset: 5px;
+}
