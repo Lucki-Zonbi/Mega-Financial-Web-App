@@ -7,8 +7,8 @@
   <title>Mega Financial | Tax Services & Client Portal</title>
 
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="./css/style.css" />
-  <link rel="stylesheet" href="./css/saturday-walk-in.css" />
+  <link rel="stylesheet" href="./css/style.css?v=2u2" />
+  <link rel="stylesheet" href="./css/saturday-walk-in.css?v=2u2" />
 </head>
 <body>
 
@@ -16,7 +16,7 @@
     id="saturdayWalkInNotice"
     class="saturday-walk-in-notice"
     aria-labelledby="saturdayWalkInHeading"
-    aria-describedby="saturdayWalkInDate saturdayWalkInDetails saturdayWalkInHours"
+    aria-describedby="saturdayWalkInDate saturdayWalkInDetails saturdayWalkInHours weekdayBusinessHours"
   >
     <div class="saturday-walk-in-content">
       <img
@@ -36,11 +36,15 @@
       </h2>
 
       <p id="saturdayWalkInDetails" class="saturday-walk-in-details">
-        No appointment needed. Walk in anytime on Saturdays.
+        No appointment needed. Walk in anytime on Saturdays ONLY.
       </p>
 
       <p id="saturdayWalkInHours" class="saturday-walk-in-hours">
         11:00 AM – 5:00 PM
+      </p>
+
+      <p id="weekdayBusinessHours" class="saturday-walk-in-weekday-hours">
+        Monday – Friday: 10:00 AM – 9:00 PM — Appointments Only
       </p>
 
       <button
@@ -49,7 +53,7 @@
         class="saturday-walk-in-button"
         autofocus
       >
-        Visit Main Page
+        Click to Book
       </button>
     </div>
   </dialog>
@@ -80,10 +84,15 @@
         <li><a href="./about.html">About</a></li>
         <li><a href="./services.html">Services</a></li>
         <li><a href="./portal.html">Portal</a></li>
-        <li><a href="./login.html" class="mobile-login-link">Client Login</a></li>
+        <li>
+          <a href="./schedule.html" class="nav-btn home-book-now">
+            Book Now
+          </a>
+        </li>
+        <li><a href="./login.html" class="mobile-login-link">Login</a></li>
       </ul>
 
-      <a href="./login.html" class="nav-btn desktop-login-btn">Client Login</a>
+      <a href="./login.html" class="nav-btn desktop-login-btn">Login</a>
     </nav>
   </header>
 
