@@ -2939,3 +2939,39 @@ section {
   outline: 2px solid var(--money-blue);
   outline-offset: 3px;
 }
+
+/* Sprint 2U.2 — Homepage booking button */
+
+.nav-links a.home-book-now {
+  display: inline-block;
+  padding: 0.7rem 1rem;
+  border: 2px solid var(--mint-green);
+  border-radius: 999px;
+  background: var(--white);
+  color: var(--money-blue);
+  font-weight: 700;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.nav-links a.home-book-now:hover {
+  background: linear-gradient(
+    135deg,
+    var(--mint-green),
+    var(--money-blue)
+  );
+  color: var(--white);
+  text-decoration: none;
+}
+
+.nav-links a.home-book-now:focus-visible {
+  outline: 3px solid var(--mint-green);
+  outline-offset: 3px;
+}
+
+@media (max-width: 900px) {
+  .nav-links a.home-book-now {
+    display: block;
+    width: 100%;
+  }
+}
